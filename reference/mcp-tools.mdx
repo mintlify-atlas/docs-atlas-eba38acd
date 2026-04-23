@@ -1,0 +1,251 @@
+---
+title: "MCP tools: complete reference for both MCP servers"
+description: "Complete reference for all six MCP tools across the deep-research and linkedin-writer servers, with parameters and return value schemas."
+---
+
+This page documents every tool exposed by both MCP servers. The `deep-research` server provides three tools for research gathering and compilation; the `linkedin-writer` server provides three tools for post generation, editing, and image creation.
+
+All tools are `async` functions registered with FastMCP's `@mcp.tool()` decorator. They accept a `working_dir` parameter that points to the directory where inputs are read from and outputs are written to.
+
+---
+
+## Deep Research Server tools
+
+Source: `src/research/routers/tools.py`
+
+### `deep_research`
+
+Research a topic using Gemini with Google Search grounding. Takes a topic or query, calls Gemini's grounded search API, and returns structured research findings with sources. Call this multiple times with different queries to build comprehensive coverage of a topic.
+
+<ParamField path="working_dir" type="string" required>
+  Path to the working directory. Intermediate results are stored in `.memory/` within this directory.
+</ParamField>
+
+<ParamField path="query" type="string" required>
+  The research topic or question to investigate. Be specific—each call should target a distinct aspect of the topic.
+</ParamField>
+
+**Returns**
+
+<ResponseField name="status" type="string" required>
+  `"success"` on a successful research pass.
+</ResponseField>
+
+<ResponseField name="query" type="string" required>
+  The original query that was passed to the tool.
+</ResponseField>
+
+<ResponseField name="answer" type="string" required>
+  The full research answer returned by Gemini's grounded search, citing sources.
+</ResponseField>
+
+<ResponseField name="sources" type="object[]" required>
+  List of source objects extracted from Gemini's grounding metadata. Each has `url`, `title`, and `snippet` fields.
+</ResponseField>
+
+<ResponseField name="total_sources" type="number" required>
+  Count of sources found for this query.
+</ResponseField>
+
+<ResponseField name="output_path" type="string" required>
+  Absolute path to `.memory/research_results.json` where the result was appended.
+</ResponseField>
+
+<ResponseField name="message" type="string" required>
+  Human-readable summary including the query, source count, and output file path.
+</ResponseField>
+
+---
+
+### `analyze_youtube_video`
+
+Analyze a YouTube video using Gemini's native video understanding. Takes a YouTube URL, passes it to Gemini using `FileData(file_uri=url)` for native video understanding, and returns a structured transcript with key insights. Use this tool when the user's seed contains YouTube URLs.
+
+<ParamField path="working_dir" type="string" required>
+  Path to the working directory. The transcript is stored in `.memory/transcripts/` within this directory.
+</ParamField>
+
+<ParamField path="youtube_url" type="string" required>
+  The YouTube video URL to analyze. Must be a valid `https://www.youtube.com/` or `https://youtu.be/` URL.
+</ParamField>
+
+**Returns**
+
+<ResponseField name="status" type="string" required>
+  `"success"` when the video was analyzed successfully.
+</ResponseField>
+
+<ResponseField name="youtube_url" type="string" required>
+  The original YouTube URL that was passed to the tool.
+</ResponseField>
+
+<ResponseField name="video_id" type="string" required>
+  The extracted video ID used as the transcript filename. Falls back to a sanitized URL string if extraction fails.
+</ResponseField>
+
+<ResponseField name="transcript" type="string" required>
+  Structured transcript of the video content, including timestamps and key insights extracted by Gemini's video understanding model.
+</ResponseField>
+
+<ResponseField name="output_path" type="string" required>
+  Absolute path to the saved transcript file: `.memory/transcripts/{video_id}.md`.
+</ResponseField>
+
+<ResponseField name="message" type="string" required>
+  Human-readable summary: original URL and the relative path to the saved transcript.
+</ResponseField>
+
+---
+
+### `compile_research`
+
+Aggregate all collected research into a single markdown research brief. Combines all research results and YouTube transcripts stored in `.memory/` into a structured `research.md` file. Call this once after all `deep_research` and `analyze_youtube_video` calls are complete.
+
+<ParamField path="working_dir" type="string" required>
+  Path to the working directory containing the `.memory/` folder populated by previous research tool calls.
+</ParamField>
+
+**Returns**
+
+<ResponseField name="status" type="string" required>
+  `"success"` when the research was compiled successfully.
+</ResponseField>
+
+<ResponseField name="output_path" type="string" required>
+  Absolute path to the generated `research.md` file.
+</ResponseField>
+
+<ResponseField name="message" type="string" required>
+  Human-readable summary of what was compiled (number of sources, sections, etc.).
+</ResponseField>
+
+<Note>
+`compile_research` reads from `.memory/` inside `working_dir`. If no research or transcript files exist there, it will produce an empty or minimal output. Always call `deep_research` at least once before compiling.
+</Note>
+
+---
+
+## LinkedIn Writer Server tools
+
+Source: `src/writing/routers/tools.py`
+
+### `generate_post`
+
+Generate a LinkedIn post with an evaluate-optimize loop. Reads `guideline.md` and `research.md` from the working directory, generates an initial post, then runs `num_reviews` rounds of review + edit to refine it (default: 4 iterations).
+
+By default, all intermediate post versions (`post_0.md`, `post_1.md`, …) and review JSON files (`.memory/reviews_N.json`) are saved. Pass `delete_iterations=True` to keep only the final `post.md`.
+
+<ParamField path="working_dir" type="string" required>
+  Path to the directory containing `guideline.md` and `research.md`. Both files must exist or the tool raises `FileNotFoundError`.
+</ParamField>
+
+<ParamField path="delete_iterations" type="boolean" default="false">
+  If `true`, only `post.md` is saved. Intermediate versions (`post_0.md`, `post_1.md`, …) and review files are discarded.
+</ParamField>
+
+**Returns**
+
+<ResponseField name="status" type="string" required>
+  `"success"` when the post was generated and saved.
+</ResponseField>
+
+<ResponseField name="post" type="string" required>
+  The full text content of the final LinkedIn post.
+</ResponseField>
+
+<ResponseField name="review_iterations" type="number" required>
+  The number of review/edit cycles that were run (equals `num_reviews` from settings).
+</ResponseField>
+
+<ResponseField name="output_path" type="string" required>
+  Absolute path to the saved `post.md` file.
+</ResponseField>
+
+<ResponseField name="message" type="string" required>
+  Human-readable summary including the number of iterations and output file name.
+</ResponseField>
+
+---
+
+### `edit_post`
+
+Edit an existing LinkedIn post based on human feedback. Reads the existing `post.md`, runs a single review pass with the human feedback as the highest-priority constraint, then edits the post. The updated `post.md` is saved in place.
+
+By default, a versioned copy (`post_N.md`) and the review file are also saved. Pass `delete_iterations=True` to update only `post.md`.
+
+<ParamField path="working_dir" type="string" required>
+  Path to the directory containing `post.md`, `guideline.md`, and `research.md`.
+</ParamField>
+
+<ParamField path="human_feedback" type="string" required>
+  The user's feedback describing what to change. This takes highest priority over all other review constraints during the edit pass.
+</ParamField>
+
+<ParamField path="delete_iterations" type="boolean" default="false">
+  If `true`, only `post.md` is updated. No versioned copy or review file is saved.
+</ParamField>
+
+**Returns**
+
+<ResponseField name="status" type="string" required>
+  `"success"` when the post was edited and saved.
+</ResponseField>
+
+<ResponseField name="post" type="string" required>
+  The full text content of the edited LinkedIn post.
+</ResponseField>
+
+<ResponseField name="output_path" type="string" required>
+  Absolute path to the updated `post.md` file.
+</ResponseField>
+
+<ResponseField name="message" type="string" required>
+  Human-readable summary of the edit operation.
+</ResponseField>
+
+---
+
+### `generate_image`
+
+Generate a LinkedIn post image using Gemini Flash Image. Reads the existing `post.md` and generates a professional image following the branding and character profiles. The image is saved as `post_image.png` in the working directory.
+
+<ParamField path="working_dir" type="string" required>
+  Path to the directory containing `post.md`. The file must exist before calling this tool.
+</ParamField>
+
+**Returns**
+
+<ResponseField name="status" type="string" required>
+  `"success"` when the image was generated and saved.
+</ResponseField>
+
+<ResponseField name="image_path" type="string" required>
+  Absolute path to the saved `post_image.png` file.
+</ResponseField>
+
+<ResponseField name="message" type="string" required>
+  Human-readable summary of the image generation result.
+</ResponseField>
+
+<Warning>
+Image generation uses `gemini-2.5-flash-image` (the `image_model` setting). This model is billed separately from text generation. Each call to `generate_image` makes one image generation request to the Google API.
+</Warning>
+
+---
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="Tool-use agents" icon="wrench" href="/concepts/tool-use-agents">
+    How the LLM autonomously selects and sequences tool calls at runtime.
+  </Card>
+  <Card title="Evaluator-optimizer loop" icon="arrows-rotate" href="/concepts/evaluator-optimizer-loop">
+    The generate → review → edit cycle that generate_post runs internally.
+  </Card>
+  <Card title="Environment variables" icon="key" href="/reference/environment-variables">
+    Configure model names, iteration counts, and API keys for both servers.
+  </Card>
+  <Card title="Running MCP servers" icon="play" href="/running/mcp-servers">
+    How to connect the servers to Claude Code, Cursor, or another harness.
+  </Card>
+</CardGroup>

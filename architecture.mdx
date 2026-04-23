@@ -1,0 +1,136 @@
+---
+title: "System architecture: two MCP servers in one pipeline"
+description: "How a topic seed flows through the Deep Research Agent and LinkedIn Writing Workflow MCP servers to produce a finished post and AI-generated image."
+keywords: ["architecture", "MCP server", "pipeline", "deep research", "LinkedIn writer", "FastMCP", "data flow"]
+---
+
+The workshop produces two independent MCP servers that compose into a single end-to-end pipeline. A topic seed enters the **Deep Research Agent**, emerges as a structured `research.md`, then moves into the **LinkedIn Writing Workflow**, which produces a polished `post.md` and an AI-generated image. Each server exposes its own tools, resources, and prompts via the Model Context Protocol — any MCP-compatible harness can orchestrate both.
+
+## The two MCP servers
+
+### Deep Research Agent (`deep-research`)
+
+The research server runs iterative Gemini-powered searches with Google Search grounding and native YouTube video analysis. It accepts a topic seed, runs multiple `deep_research` queries to build coverage, optionally calls `analyze_youtube_video` for any referenced URLs, then compiles everything into a structured research brief.
+
+Entry point: `src/research/server.py`
+
+| MCP primitive | Name | Description |
+|---------------|------|-------------|
+| Tool | `deep_research` | Run a Gemini-grounded search query on a topic |
+| Tool | `analyze_youtube_video` | Transcribe and analyze a YouTube video using Gemini |
+| Tool | `compile_research` | Merge all research results into a single `research.md` |
+| Prompt | `research_workflow` | Guided prompt that orchestrates the full research flow |
+
+### LinkedIn Writing Workflow (`linkedin-writer`)
+
+The writing server takes `research.md` and a guideline file, generates an initial LinkedIn post draft, then runs an evaluator-optimizer loop: the LLM reviews the draft, identifies weaknesses, and edits it — repeating until quality criteria are met. Finally it generates an AI image with Gemini Flash Image.
+
+Entry point: `src/writing/server.py`
+
+| MCP primitive | Name | Description |
+|---------------|------|-------------|
+| Tool | `generate_post` | Write an initial LinkedIn post from research and a guideline |
+| Tool | `edit_post` | Apply a review's feedback to produce an improved draft |
+| Tool | `generate_image` | Generate an AI image to accompany the final post |
+| Prompt | `linkedin_post_workflow` | Guided prompt that orchestrates the full writing and review flow |
+
+## End-to-end pipeline
+
+The full pipeline flows in two phases:
+
+```
+topic seed
+  → deep_research × N
+  → analyze_youtube_video (for any referenced YouTube URLs)
+  → deep_research × N (gap-fill queries)
+  → compile_research
+  → research.md
+
+research.md + guideline
+  → generate_post
+  → [review → edit] × N
+  → post.md
+  → generate_image
+  → post_image.png
+```
+
+### Data flow summary
+
+| Stage | Input | Output | Server |
+|-------|-------|--------|--------|
+| Grounded search | Topic seed | Search results (grounded) | `deep-research` |
+| Video analysis | YouTube URLs | Transcript and analysis | `deep-research` |
+| Compile research | All search results | `research.md` | `deep-research` |
+| Generate post | `research.md` + guideline | Initial draft | `linkedin-writer` |
+| Review | Post draft | Structured review (Pydantic) | `linkedin-writer` |
+| Edit | Draft + review | Revised draft | `linkedin-writer` |
+| Generate image | Final `post.md` | `post_image.png` | `linkedin-writer` |
+
+The review-edit loop runs N times. The harness (Claude Code or Cursor) decides when to stop based on the review score or a fixed iteration count.
+
+## How `.mcp.json` connects servers to harnesses
+
+The `.mcp.json` file at the project root tells any MCP-compatible harness how to start both servers. When you open the project in Claude Code or Cursor, both servers start automatically over stdio transport.
+
+```json .mcp.json
+{
+  "mcpServers": {
+    "deep-research": {
+      "command": "uv",
+      "args": ["run", "fastmcp", "run", "src/research/server.py"],
+      "env": { "ENV_FILE_PATH": ".env" }
+    },
+    "linkedin-writer": {
+      "command": "uv",
+      "args": ["run", "fastmcp", "run", "src/writing/server.py"],
+      "env": { "ENV_FILE_PATH": ".env" }
+    }
+  }
+}
+```
+
+Each server reads configuration from the `.env` file specified by `ENV_FILE_PATH`. The harness calls tools and prompts on both servers during a single session — the harness itself acts as the orchestrator.
+
+## Project structure
+
+| Path | Description |
+|------|-------------|
+| `src/research/server.py` | FastMCP entry point for the Deep Research Agent |
+| `src/research/config/` | Settings, constants, and prompt templates |
+| `src/research/models/` | Pydantic schemas for structured LLM output |
+| `src/research/app/` | Business logic handlers |
+| `src/research/tools/` | MCP tool implementations |
+| `src/research/routers/` | MCP tool, resource, and prompt registration |
+| `src/research/utils/` | Gemini client, file I/O, Opik, and markdown helpers |
+| `src/writing/server.py` | FastMCP entry point for the LinkedIn Writing Workflow |
+| `src/writing/config/` | Settings, constants, and prompt templates |
+| `src/writing/models/` | Pydantic schemas (Post, Review, Profiles) |
+| `src/writing/app/` | Business logic handlers (writer, reviewer, image, profile loader) |
+| `src/writing/profiles/` | Shipped markdown profiles (structure, terminology, character, branding) |
+| `src/writing/evals/` | LLM judge metric, dataset upload, and evaluation harness |
+| `src/writing/tools/` | MCP tool implementations |
+| `src/writing/routers/` | MCP tool, resource, and prompt registration |
+| `src/writing/utils/` | Gemini client, Imagen, and Opik helpers |
+| `datasets/` | LinkedIn posts dataset with labels and train/test splits |
+| `examples/` | Full end-to-end output samples (seed → research → posts → image) |
+| `scripts/` | Entrypoints and test scripts |
+| `.mcp.json` | MCP server configuration for Claude Code and Cursor |
+| `Makefile` | Command center for all run, test, and eval tasks |
+| `.env.example` | Environment variable template |
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Deep Research Agent" icon="magnifying-glass" href="/research/overview">
+    Explore the research server in detail: tools, grounded search, and YouTube analysis.
+  </Card>
+  <Card title="LinkedIn Writing Workflow" icon="pen-nib" href="/writing/overview">
+    Explore the writing server: post generation, the evaluator-optimizer loop, and profiles.
+  </Card>
+  <Card title="MCP server setup" icon="server" href="/running/mcp-servers">
+    Connect both servers to Claude Code or Cursor and start the interactive workflow.
+  </Card>
+  <Card title="Agentic patterns" icon="brain" href="/concepts/tool-use-agents">
+    Learn the underlying patterns: tool-use agents, evaluator-optimizer loops, and MCP design.
+  </Card>
+</CardGroup>

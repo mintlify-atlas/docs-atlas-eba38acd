@@ -1,0 +1,107 @@
+---
+title: "Run guided workflows with pre-built slash command skills"
+description: "Use /research, /write-post, and /research-and-write slash commands to orchestrate MCP tools through the full research and LinkedIn post pipeline."
+---
+
+Skills are pre-built slash commands defined in `.claude/skills/`. Each skill tells the harness how to orchestrate the MCP tools, where to write output, and what to show you when it's done — so you get the full workflow without manually chaining tool calls.
+
+## Available commands
+
+| Command | What it does | Output |
+|---------|-------------|--------|
+| `/research` | Deep research on a topic using the `deep-research` server | `outputs/{topic-slug}/research.md` |
+| `/write-post` | Generate a LinkedIn post from existing research using the `linkedin-writer` server | `outputs/{topic-slug}/post.md` + `post_image.png` |
+| `/research-and-write` | Full pipeline: research a topic, then write a LinkedIn post from it | `outputs/{topic-slug}/research.md`, `post.md`, `post_image.png` |
+
+## Output directory structure
+
+All skills write their output into `outputs/{topic-slug}/` relative to the project root. The slug is derived from the topic you provide — lowercased, hyphenated, and trimmed to 60 characters.
+
+```
+outputs/
+└── my-topic-slug/
+    ├── research.md         # compiled research from deep-research server
+    ├── guideline.md        # post guideline (created or copied by the skill)
+    ├── post.md             # final LinkedIn post
+    └── post_image.png      # generated image (if image generation succeeded)
+```
+
+## How each skill works
+
+### /research
+
+Defined in `.claude/skills/research/SKILL.md`. When you run `/research`, the harness:
+
+1. Derives a slug from your topic and creates `outputs/{slug}/`.
+2. Loads the `research_workflow` MCP prompt from the `deep-research` server.
+3. Calls `deep_research` for each research query, passing `outputs/{slug}/` as the working directory.
+4. Optionally calls `analyze_youtube_video` if you provide YouTube URLs.
+5. Calls `compile_research` to merge all notes into a final `research.md`.
+6. Shows you the path to `outputs/{slug}/research.md` and a brief summary.
+
+### /write-post
+
+Defined in `.claude/skills/write-post/SKILL.md`. When you run `/write-post`, the harness:
+
+1. Derives a slug and sets up `outputs/{slug}/` as the working directory.
+2. Creates or copies `guideline.md` into the working directory (if you provide raw guideline text, the skill formats it into the standard template).
+3. Ensures `research.md` exists in the working directory (copies it if it's elsewhere).
+4. Follows the `linkedin-writer` workflow instructions, calling `generate_post` (which internally runs 4 evaluator-optimizer review/edit cycles), then optionally `generate_image`.
+5. Presents the final `post.md` content and notes the path to `post_image.png`.
+
+<Note>
+  `/write-post` requires `research.md` and `guideline.md` to exist in the working directory before running. Use `/research` first, or provide an existing `research.md`.
+</Note>
+
+### /research-and-write
+
+Defined in `.claude/skills/research-and-write/SKILL.md`. This skill chains both workflows end-to-end:
+
+**Phase 1 — Research:** Loads the `research_workflow` prompt and runs `deep_research`, optionally `analyze_youtube_video`, and `compile_research` to produce `research.md`.
+
+**Phase 2 — Write:** Follows the `linkedin-writer` workflow instructions. The `generate_post` tool runs 4 internal review/edit cycles before producing the final `post.md`. Then `generate_image` generates `post_image.png`.
+
+The skill gathers the topic and guideline from you before starting. If you only supply a topic, it will ask for guideline details (angle, audience, key points, tone) or suggest defaults based on the topic.
+
+## Running /research-and-write end-to-end
+
+<Steps>
+  <Step title="Open the project in Claude Code or Cursor">
+    Both servers must be running. See [Connect MCP servers](/running/mcp-servers) if you haven't done this yet.
+  </Step>
+  <Step title="Invoke the skill">
+    Type `/research-and-write` in the harness chat.
+  </Step>
+  <Step title="Provide your topic and guideline">
+    The skill will ask for:
+    - **Topic** — what to research (e.g. "AI agent architectures in 2025")
+    - **Guideline** — angle, target audience, key points, and tone for the post
+
+    If you only give a topic, the skill will prompt you for guideline details or suggest defaults.
+  </Step>
+  <Step title="Wait for research to complete">
+    The skill runs `deep_research` queries via the `deep-research` server. It notifies you when `research.md` is ready.
+  </Step>
+  <Step title="Wait for the post to be written">
+    The skill calls `generate_post`, which runs 4 internal review/edit cycles, then calls `generate_image`. When done, the skill shows you the final post content.
+  </Step>
+  <Step title="Review the output">
+    Find your results in `outputs/{topic-slug}/`:
+    - `research.md` — compiled research
+    - `post.md` — final LinkedIn post
+    - `post_image.png` — generated image
+  </Step>
+</Steps>
+
+<Tip>
+  You can ask the harness to edit the post further after `/research-and-write` completes. The `edit_post` tool accepts human feedback and runs another review/edit cycle.
+</Tip>
+
+<CardGroup cols={2}>
+  <Card title="MCP server setup" icon="server" href="/running/mcp-servers">
+    Connect the servers to Claude Code or Cursor before running skills.
+  </Card>
+  <Card title="Scripts and smoke tests" icon="flask" href="/running/scripts">
+    Test and batch-run workflows from the terminal with make commands.
+  </Card>
+</CardGroup>

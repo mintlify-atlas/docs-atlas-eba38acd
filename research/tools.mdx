@@ -1,0 +1,270 @@
+---
+title: "Deep Research Agent: MCP tool and API reference guide"
+description: "Reference for the three MCP tools — deep_research, analyze_youtube_video, and compile_research — with parameters, return values, and usage examples."
+keywords: ["deep_research", "analyze_youtube_video", "compile_research", "MCP tools", "Gemini", "grounded search", "YouTube analysis"]
+---
+
+The Deep Research Agent exposes three MCP tools registered in `src/research/routers/tools.py`. Each tool is tracked by Opik when monitoring is configured. All tools accept a `working_dir` parameter — the path to the directory where intermediate data and final output are stored.
+
+---
+
+## deep_research
+
+Runs a single research query using Gemini with Google Search grounding. The answer and cited sources are appended to `.memory/research_results.json` in the working directory. Call this tool multiple times with different queries to build comprehensive coverage of a topic.
+
+Internally, the query is wrapped in `PROMPT_RESEARCH` before being sent to Gemini, which instructs the model to produce a detailed, well-sourced answer from authoritative references.
+
+### Parameters
+
+<ParamField path="body.working_dir" type="string" required>
+  Absolute or relative path to the working directory. The `.memory/` folder is created here automatically if it does not exist.
+</ParamField>
+
+<ParamField path="body.query" type="string" required>
+  The research topic or question to investigate. Be specific — narrow queries produce more precise grounded results than broad ones.
+</ParamField>
+
+### Return value
+
+<ResponseField name="status" type="string" required>
+  Always `"success"` on a successful call.
+</ResponseField>
+
+<ResponseField name="query" type="string" required>
+  The original query that was passed to the tool.
+</ResponseField>
+
+<ResponseField name="answer" type="string" required>
+  The full research answer returned by Gemini's grounded search, citing official sources and well-established facts.
+</ResponseField>
+
+<ResponseField name="sources" type="object[]" required>
+  List of source objects extracted from Gemini's grounding metadata.
+  <Expandable title="source properties">
+    <ResponseField name="url" type="string" required>
+      URL of the cited source.
+    </ResponseField>
+    <ResponseField name="title" type="string">
+      Title of the source page. Empty string if not available in grounding metadata.
+    </ResponseField>
+    <ResponseField name="snippet" type="string">
+      Relevant excerpt. Always an empty string — grounding metadata does not include snippets.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="total_sources" type="number" required>
+  Count of sources found for this query.
+</ResponseField>
+
+<ResponseField name="output_path" type="string" required>
+  Absolute path to `.memory/research_results.json` where the result was appended.
+</ResponseField>
+
+<ResponseField name="message" type="string" required>
+  Human-readable summary: query text, number of sources found, and the output file path.
+</ResponseField>
+
+### Example
+
+<CodeGroup>
+
+```python calling from MCP harness
+# Called by the harness (e.g., Claude Code) after invoking research_workflow
+result = await mcp.call_tool(
+    "deep_research",
+    {
+        "working_dir": "/outputs/ai-agents-topic",
+        "query": "When do single-agent architectures outperform multi-agent systems?",
+    },
+)
+
+# result["answer"] contains the full grounded answer
+# result["sources"] is a list of {"url": ..., "title": ..., "snippet": ...}
+print(f"Found {result['total_sources']} sources")
+```
+
+```bash make script
+# Run the full research test workflow
+make test-research-workflow
+# Produces test_logic/research.md from a sample topic
+```
+
+</CodeGroup>
+
+---
+
+## analyze_youtube_video
+
+Analyzes a YouTube video using Gemini's native video understanding. The video URL is passed directly to Gemini via `FileData(file_uri=url)` — Gemini watches the video and produces a timestamped Markdown transcript with key insights. The transcript is saved to `.memory/transcripts/{video_id}.md`.
+
+Supports both `youtube.com/watch?v=ID` and `youtu.be/ID` URL formats. If the video ID cannot be extracted, the sanitized URL is used as the filename.
+
+The transcript format is controlled by `PROMPT_YOUTUBE_TRANSCRIPTION` in `src/research/config/prompts.py`: verbatim audio transcription with `[MM:SS]` timestamps every 30 seconds, descriptions of key visual elements, speaker identification where possible, and a one-sentence italic summary at each topic change.
+
+### Parameters
+
+<ParamField path="body.working_dir" type="string" required>
+  Absolute or relative path to the working directory. `.memory/transcripts/` is created here automatically.
+</ParamField>
+
+<ParamField path="body.youtube_url" type="string" required>
+  Full YouTube video URL. Accepted formats: `https://www.youtube.com/watch?v=VIDEO_ID` or `https://youtu.be/VIDEO_ID`.
+</ParamField>
+
+### Return value
+
+<ResponseField name="status" type="string" required>
+  Always `"success"` on a successful call.
+</ResponseField>
+
+<ResponseField name="youtube_url" type="string" required>
+  The original YouTube URL that was passed to the tool.
+</ResponseField>
+
+<ResponseField name="video_id" type="string" required>
+  The extracted video ID used as the transcript filename. Falls back to a sanitized URL string if extraction fails.
+</ResponseField>
+
+<ResponseField name="transcript" type="string" required>
+  The full Markdown transcript produced by Gemini. Includes timestamps, speaker labels where identifiable, visual context notes, and section summaries.
+</ResponseField>
+
+<ResponseField name="output_path" type="string" required>
+  Absolute path to the saved transcript file: `.memory/transcripts/{video_id}.md`.
+</ResponseField>
+
+<ResponseField name="message" type="string" required>
+  Human-readable summary: original URL and the relative path to the saved transcript.
+</ResponseField>
+
+### Example
+
+<CodeGroup>
+
+```python calling from MCP harness
+result = await mcp.call_tool(
+    "analyze_youtube_video",
+    {
+        "working_dir": "/outputs/ai-agents-topic",
+        "youtube_url": "https://www.youtube.com/watch?v=mYSRn6PC1mc",
+    },
+)
+
+# result["transcript"] contains the full Markdown transcript
+# result["output_path"] shows where it was saved
+print(f"Video ID: {result['video_id']}")
+print(f"Saved to: {result['output_path']}")
+```
+
+```bash make script
+# The research workflow automatically calls this tool for any YouTube URLs provided
+make test-research-workflow
+```
+
+</CodeGroup>
+
+<Note>
+Gemini accesses the video directly using its native video understanding — no third-party transcript service is involved. The model must be able to reach the video URL. Private or age-restricted videos may fail.
+</Note>
+
+---
+
+## compile_research
+
+Aggregates all intermediate research data collected in `.memory/` into a single structured `research.md` file in the working directory. This is always the last tool called in the workflow.
+
+The tool reads:
+- `.memory/research_results.json` — all grounded search results accumulated by `deep_research` calls
+- `.memory/transcripts/*.md` — all YouTube transcripts saved by `analyze_youtube_video` calls
+
+It merges these into a structured Markdown document that the LinkedIn Writing Workflow can consume directly.
+
+<Warning>
+`compile_research` must be called after at least one `deep_research` or `analyze_youtube_video` call has run. If `.memory/` is empty or does not exist, the tool will still succeed but `research.md` will contain no content.
+</Warning>
+
+### Parameters
+
+<ParamField path="body.working_dir" type="string" required>
+  Path to the working directory containing the `.memory/` folder with accumulated research data.
+</ParamField>
+
+### Return value
+
+<ResponseField name="status" type="string" required>
+  Always `"success"` on a successful call.
+</ResponseField>
+
+<ResponseField name="output_path" type="string" required>
+  Absolute path to the generated `research.md` file.
+</ResponseField>
+
+<ResponseField name="message" type="string" required>
+  Human-readable confirmation with the full resolved path to `research.md`.
+</ResponseField>
+
+### Example
+
+<CodeGroup>
+
+```python calling from MCP harness
+# Call once after all deep_research and analyze_youtube_video calls are done
+result = await mcp.call_tool(
+    "compile_research",
+    {
+        "working_dir": "/outputs/ai-agents-topic",
+    },
+)
+
+print(f"Research file written to: {result['output_path']}")
+# /outputs/ai-agents-topic/research.md is now ready for the writing workflow
+```
+
+```bash make script
+# Run both research and writing in sequence
+make test-end-to-end
+```
+
+</CodeGroup>
+
+---
+
+## Full workflow example
+
+The `research_workflow` MCP prompt assembles all three tools into the recommended call sequence:
+
+```python full workflow
+working_dir = "/outputs/ai-agents-topic"
+
+# 1. Run multiple grounded searches
+await mcp.call_tool("deep_research", {
+    "working_dir": working_dir,
+    "query": "Why do single-agent architectures outperform multi-agent systems?",
+})
+await mcp.call_tool("deep_research", {
+    "working_dir": working_dir,
+    "query": "When is a multi-agent architecture actually necessary?",
+})
+
+# 2. Analyze a reference video (if provided)
+await mcp.call_tool("analyze_youtube_video", {
+    "working_dir": working_dir,
+    "youtube_url": "https://www.youtube.com/watch?v=mYSRn6PC1mc",
+})
+
+# 3. Compile everything into research.md
+await mcp.call_tool("compile_research", {
+    "working_dir": working_dir,
+})
+# → /outputs/ai-agents-topic/research.md is ready
+```
+
+<CardGroup cols={2}>
+  <Card title="Overview" icon="magnifying-glass" href="/research/overview">
+    How the agent works, the research_workflow prompt, and MCP server setup.
+  </Card>
+  <Card title="Configuration" icon="gear" href="/research/configuration">
+    Gemini model selection, API keys, and Opik observability settings.
+  </Card>
+</CardGroup>

@@ -1,0 +1,118 @@
+---
+title: "LinkedIn Writing Workflow: AI-powered post generation"
+description: "An evaluator-optimizer loop that generates a draft, runs N rounds of LLM review and editing against writing profiles, then produces a final post and image."
+---
+
+The LinkedIn Writing Workflow is an MCP server that takes a topic guideline and research document as input and produces a polished LinkedIn post with an accompanying image. Rather than generating a single draft, it runs the post through repeated review and edit cycles — an evaluator-optimizer loop — so each iteration catches violations against the writing profiles before producing the final output.
+
+## How it works
+
+The workflow follows a generate → [review → edit] × N pattern:
+
+```
+guideline.md + research.md
+  → generate initial post
+  → [review violations → edit post] × num_reviews
+  → post.md (final)
+  → post_image.png
+```
+
+1. The writer model reads `guideline.md` and `research.md`, then writes an initial draft following the four writing profiles.
+2. The reviewer model checks the draft against the profiles and guideline, returning a structured list of violations.
+3. The writer edits the post to address those violations.
+4. Steps 2–3 repeat for `num_reviews` iterations (default: 4).
+5. The final post is saved as `post.md`. All intermediate versions are saved as `post_0.md`, `post_1.md`, and so on.
+6. A separate `generate_image` call produces `post_image.png` using Gemini Flash Image, guided by the branding and character profiles.
+
+## MCP tools
+
+Three tools are registered on the `linkedin-writer` MCP server:
+
+| Tool | Purpose |
+|------|---------|
+| `generate_post` | Run the full evaluate-optimize loop from `guideline.md` + `research.md` |
+| `edit_post` | Apply one review+edit pass to an existing `post.md` guided by human feedback |
+| `generate_image` | Generate `post_image.png` from an existing `post.md` |
+
+See [MCP tools reference](/writing/tools) for full parameter and return value documentation.
+
+## Writing profiles
+
+Every tool call loads four markdown profiles that define the constraints the LLM must follow:
+
+| Profile | Controls |
+|---------|---------|
+| `structure_profile.md` | Post length, hook, paragraph formatting, lists, CTA, hashtag rules |
+| `terminology_profile.md` | Vocabulary level, voice, punctuation, banned words |
+| `character_profile.md` | The persona, tone, and style to write as |
+| `branding_profile.md` | Visual identity rules for image generation |
+
+Profiles are loaded from `src/writing/profiles/` at runtime and injected into every writer and reviewer prompt. See [Writing profiles](/writing/profiles) to understand what each profile contains and how to customize them.
+
+## MCP prompt
+
+The server exposes a single prompt, `linkedin_post_workflow`, that provides step-by-step instructions to any MCP-compatible harness (Claude Code, Cursor). Invoke it to get guided through the entire workflow interactively.
+
+```
+# Invoke in your harness
+linkedin_post_workflow
+```
+
+The prompt instructs the harness to ask for the working directory, verify the required input files exist, run `generate_post`, then `generate_image`, and offer `edit_post` for iterative refinement.
+
+## Input and output files
+
+**Required inputs** (must exist in your working directory before calling `generate_post`):
+
+| File | Description |
+|------|-------------|
+| `guideline.md` | Describes the topic, angle, target audience, and key points for the post |
+| `research.md` | Factual material to draw from — typically produced by the Deep Research Agent |
+
+**Outputs** written to the same working directory:
+
+| File | Description |
+|------|-------------|
+| `post.md` | Final LinkedIn post (same content as the latest versioned file) |
+| `post_0.md`, `post_1.md`, … | Intermediate post versions from each review/edit iteration |
+| `.memory/reviews_1.json`, … | Structured review results from each iteration |
+| `post_image.png` | AI-generated image produced by `generate_image` |
+
+<Note>
+Pass `delete_iterations=True` to `generate_post` or `edit_post` to keep only the final `post.md` and skip saving versioned files and review JSON.
+</Note>
+
+## Workflow diagram
+
+```mermaid
+flowchart TD
+    A[guideline.md + research.md] --> B[write_post]
+    B --> C[post_0.md]
+    C --> D{iteration < num_reviews?}
+    D -->|yes| E[review_post]
+    E --> F{violations found?}
+    F -->|yes| G[edit_post]
+    G --> H[post_N.md]
+    H --> D
+    F -->|no| D
+    D -->|no| I[post.md — final]
+    I --> J[generate_image]
+    J --> K[post_image.png]
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="MCP tools reference" icon="wrench" href="/writing/tools">
+    Parameters, return values, and usage examples for all three tools.
+  </Card>
+  <Card title="Writing profiles" icon="id-card" href="/writing/profiles">
+    What each profile contains and how to customize them for your own voice.
+  </Card>
+  <Card title="Configuration" icon="gear" href="/writing/configuration">
+    Set model names, review iteration count, API keys, and Opik options.
+  </Card>
+  <Card title="Running with MCP servers" icon="server" href="/running/mcp-servers">
+    Connect the writing server to Claude Code or Cursor.
+  </Card>
+</CardGroup>

@@ -1,0 +1,171 @@
+---
+title: "Tool-use agents: letting the LLM decide what to call"
+description: "Learn the tool-use agent pattern where an LLM autonomously selects and calls registered tools to complete a research task based on the inputs at hand."
+---
+
+Instead of a hand-coded script that calls functions in a fixed order, a tool-use agent hands control to the LLM: the model reads a set of registered tools and their descriptions, then decides which to call, in what order, and how many times—based entirely on the task in front of it.
+
+## What a tool-use agent is
+
+A tool-use agent is an LLM equipped with a catalogue of callable functions. When given a goal, the model reasons about the available tools and emits structured calls—rather than free-form text—until it judges the goal to be complete.
+
+The key property is **autonomy over the call sequence**. The developer registers tools and describes what each one does; the LLM decides the rest.
+
+<Note>
+The LLM reads your docstrings at inference time. A vague one-liner produces worse tool selection than a precise three-sentence description. Write docstrings for the model, not just for humans.
+</Note>
+
+## How the Deep Research Agent uses this pattern
+
+The Deep Research Agent exposes three tools to the harness (Claude Code, Cursor, or any MCP-compatible client):
+
+| Tool | What it does |
+|------|-------------|
+| `deep_research` | Queries Gemini with Google Search grounding; returns findings with cited sources |
+| `analyze_youtube_video` | Passes a YouTube URL to Gemini's native video understanding; returns a structured transcript |
+| `compile_research` | Aggregates all `.memory/` data into a single `research.md` brief |
+
+The agent's behaviour emerges from the `research_workflow` prompt, which gives the LLM this strategy:
+
+```
+user topic → [deep_research] × N → analyze_youtube_video (if URLs present) → [deep_research gap-fill] → compile_research → research.md
+```
+
+No application code enforces this sequence. The harness invokes the `research_workflow` prompt, and the LLM decides:
+
+- How many `deep_research` calls to run
+- Whether any YouTube URLs need analysis
+- Whether the results reveal knowledge gaps that need extra research passes
+- When everything is complete enough to call `compile_research`
+
+<Steps>
+  <Step title="Break the topic into queries">
+    The LLM decomposes the user's topic into specific research questions and calls `deep_research` for each one.
+  </Step>
+  <Step title="Analyse any video references">
+    If the user's seed contains YouTube URLs, the LLM calls `analyze_youtube_video` for each URL to extract transcript and key insights.
+  </Step>
+  <Step title="Fill knowledge gaps">
+    The LLM reviews what it has collected and issues additional `deep_research` calls for anything that remains underexplored.
+  </Step>
+  <Step title="Compile the research">
+    Once satisfied, the LLM calls `compile_research` once to merge all intermediate results into `research.md`.
+  </Step>
+</Steps>
+
+## Tool registration with FastMCP
+
+Each tool is registered by decorating an `async def` with `@mcp.tool()`. FastMCP reads the function signature and docstring to build the tool's schema—the same schema the LLM uses for tool selection.
+
+```python research/routers/tools.py
+@mcp.tool()
+@opik.track(type="tool")
+async def deep_research(working_dir: str, query: str) -> dict[str, Any]:
+    """Research a topic using Gemini with Google Search grounding.
+
+    Takes a topic or query, calls Gemini's grounded search API, and returns
+    structured research findings with sources.
+
+    Args:
+        working_dir: Path to the working directory.
+        query: The research topic or question to investigate.
+    """
+    return await deep_research_tool(working_dir, query)
+
+
+@mcp.tool()
+@opik.track(type="tool")
+async def analyze_youtube_video(
+    working_dir: str, youtube_url: str
+) -> dict[str, Any]:
+    """Analyze a YouTube video using Gemini's native video understanding.
+
+    Takes a YouTube URL, passes it to Gemini using FileData(file_uri=url)
+    for native video understanding, and returns a structured transcript
+    with key insights.
+
+    Args:
+        working_dir: Path to the working directory.
+        youtube_url: The YouTube video URL to analyze.
+    """
+    return await analyze_youtube_video_tool(working_dir, youtube_url)
+
+
+@mcp.tool()
+@opik.track(type="tool")
+async def compile_research(working_dir: str) -> dict[str, Any]:
+    """Aggregate all collected research into a single markdown research brief.
+
+    Combines all research results and YouTube transcripts from .memory/
+    into a structured research.md file.
+
+    Args:
+        working_dir: Path to the working directory containing .memory/ data.
+    """
+    return compile_research_tool(working_dir)
+```
+
+The `register_mcp_tools` function calls this registration block once at server startup, making all three tools available to any connected harness.
+
+## Why this beats a scripted pipeline
+
+A scripted pipeline hard-codes the call sequence at development time. That works only when every input follows exactly the same shape.
+
+<Tabs>
+  <Tab title="Scripted pipeline">
+    ```python
+    # Fixed: always runs exactly these steps, in this order
+    result_1 = deep_research(dir, query_1)
+    result_2 = deep_research(dir, query_2)
+    compile_research(dir)
+    ```
+
+    **Problem:** If the user's seed has three questions instead of two, or includes a YouTube URL, the script misses them entirely.
+  </Tab>
+  <Tab title="Tool-use agent">
+    ```python
+    # The LLM decides how many calls to make and whether to use video analysis
+    # Application code registers tools and sets the goal—nothing more
+    register_mcp_tools(mcp)
+    ```
+
+    **Benefit:** The LLM adapts to whatever the user provides: one query or ten, with or without video references, with or without knowledge gaps that need follow-up.
+  </Tab>
+</Tabs>
+
+Concretely, a tool-use agent handles variable inputs gracefully:
+
+- A seed with five questions → five `deep_research` calls
+- A seed with a YouTube link → one `analyze_youtube_video` call inserted automatically
+- Sparse initial results → additional gap-filling passes before compiling
+
+## Practical tips
+
+<Tip>
+**Keep tools focused.** Each tool should do exactly one thing. `deep_research` searches, `analyze_youtube_video` transcribes video, `compile_research` aggregates. A combined "research-everything" tool would give the LLM less information about when to use what.
+</Tip>
+
+<Tip>
+**Write docstrings for the model.** The LLM reads the docstring to decide when to call a tool and how to fill its parameters. Include what the tool does, what inputs it expects, and what it returns.
+</Tip>
+
+<Warning>
+**Do not expose too many tools at once.** Beyond roughly 10–20 tools, LLMs degrade at tool selection—they lose track of what is available and make worse choices. Keep each server's tool surface focused on a single domain.
+</Warning>
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="Evaluator-optimizer loop" icon="arrows-rotate" href="/concepts/evaluator-optimizer-loop">
+    The iterative generate → review → edit cycle used by the LinkedIn Writing Workflow.
+  </Card>
+  <Card title="MCP server design" icon="server" href="/concepts/mcp-design">
+    How tools, resources, and prompts are wired together inside a FastMCP server.
+  </Card>
+  <Card title="Deep Research tools" icon="magnifying-glass" href="/research/tools">
+    Detailed reference for the three research tools.
+  </Card>
+  <Card title="MCP tools reference" icon="book" href="/reference/mcp-tools">
+    Complete parameter and return-value reference for all six tools.
+  </Card>
+</CardGroup>

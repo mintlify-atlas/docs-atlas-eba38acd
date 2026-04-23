@@ -1,0 +1,156 @@
+---
+title: "Configure the LinkedIn Writing Workflow MCP server"
+description: "All settings for the writing MCP server: Gemini model names, review iteration count, Google API key, and optional Opik observability configuration."
+---
+
+The LinkedIn Writing Workflow reads all configuration from a `.env` file (or environment variables) using Pydantic Settings. Settings are loaded once at startup and cached for the lifetime of the server process. The configuration class is `Settings` in `src/writing/config/settings.py`.
+
+## Settings reference
+
+### Server settings
+
+<ParamField path="server_name" type="string" default="LinkedIn Writer MCP Server">
+  Display name for the MCP server instance. Shown in harness tool listings.
+</ParamField>
+
+<ParamField path="version" type="string" default="0.1.0">
+  Server version string. Reported in the MCP handshake.
+</ParamField>
+
+<ParamField path="LOG_LEVEL" type="number" default="20">
+  Python logging level as an integer. `20` = `INFO`, `10` = `DEBUG`, `30` = `WARNING`. Set to `10` to trace individual LLM calls during development.
+</ParamField>
+
+### LLM model configuration
+
+<ParamField path="writer_model" type="string" default="gemini-3-flash-preview">
+  Gemini model used for initial post generation and all editing steps. Both the write and edit handlers use this model.
+</ParamField>
+
+<ParamField path="reviewer_model" type="string" default="gemini-3-flash-preview">
+  Gemini model used for post review (violation detection) in each loop iteration. Can be set to a different model than `writer_model` if you want to trade cost for review quality.
+</ParamField>
+
+<ParamField path="image_model" type="string" default="gemini-2.5-flash-image">
+  Gemini model used for native image generation. Must support image output. Only used by the `generate_image` tool.
+</ParamField>
+
+### Workflow configuration
+
+<ParamField path="num_reviews" type="number" default="4">
+  Number of review + edit iterations in `generate_post`. Each iteration runs the reviewer model once and, if violations are found, the writer model once. Higher values produce more refined posts at the cost of more LLM calls and latency. Set to `0` to generate an initial draft with no review cycles.
+</ParamField>
+
+### API keys
+
+<ParamField path="GOOGLE_API_KEY" type="string" required>
+  Your Google Gemini API key. All LLM and image generation calls use this key. Get one at [aistudio.google.com/apikey](https://aistudio.google.com/apikey). This field uses Pydantic's `SecretStr` type — the value is never logged or exposed via the `config://settings` MCP resource.
+</ParamField>
+
+### Opik observability
+
+These settings are optional. When `OPIK_API_KEY` is set, all tool calls and LLM traces are uploaded to Opik for monitoring and evaluation.
+
+<ParamField path="OPIK_API_KEY" type="string">
+  API key for the Opik observability platform. When set, every `generate_post` and `edit_post` call creates an Opik thread containing the full trace of writer and reviewer calls.
+</ParamField>
+
+<ParamField path="OPIK_WORKSPACE" type="string">
+  Opik workspace name. Required if your Opik account uses a named workspace (non-default). Leave unset to use the default workspace.
+</ParamField>
+
+<ParamField path="OPIK_PROJECT_NAME" type="string" default="writing-workflow">
+  Opik project name that groups all writing workflow traces. Useful when running both the research and writing servers with Opik — set different project names to separate their traces in the UI.
+</ParamField>
+
+---
+
+## Environment file example
+
+Copy `.env.example` from the repository root to `.env` and fill in your values:
+
+<CodeGroup>
+
+```bash .env (minimal)
+# Required
+GOOGLE_API_KEY=AIza...
+
+# Optional: change review iterations
+# num_reviews=4
+```
+
+```bash .env (full)
+# Required
+GOOGLE_API_KEY=AIza...
+
+# LLM models
+# writer_model=gemini-3-flash-preview
+# reviewer_model=gemini-3-flash-preview
+# image_model=gemini-2.5-flash-image
+
+# Workflow
+# num_reviews=4
+
+# Logging (10=DEBUG, 20=INFO, 30=WARNING)
+# LOG_LEVEL=20
+
+# Opik observability (optional)
+OPIK_API_KEY=op-...
+OPIK_WORKSPACE=my-workspace
+OPIK_PROJECT_NAME=writing-workflow
+```
+
+</CodeGroup>
+
+<Note>
+`GOOGLE_API_KEY` is the only required setting. All other values have defaults and can be omitted from `.env`. Both MCP servers (research and writing) read from the same `.env` file in the project root.
+</Note>
+
+---
+
+## Inspecting active configuration
+
+The server exposes its current configuration (excluding API key values) as an MCP resource:
+
+```
+# Read from harness
+config://settings
+```
+
+Returns:
+
+```json
+{
+  "server_name": "LinkedIn Writer MCP Server",
+  "version": "0.1.0",
+  "writer_model": "gemini-3-flash-preview",
+  "reviewer_model": "gemini-3-flash-preview",
+  "image_model": "gemini-2.5-flash-image",
+  "num_reviews": 4,
+  "has_google_api_key": true,
+  "has_opik_api_key": false
+}
+```
+
+API key values are never exposed — the resource only reports whether each key is present (`true`/`false`).
+
+---
+
+## Tuning `num_reviews` for your use case
+
+`num_reviews` is the most impactful setting for output quality and cost:
+
+| Value | Behaviour | Best for |
+|-------|-----------|---------|
+| `0` | Single draft, no review cycles | Rapid prototyping, testing prompts |
+| `1–2` | Light refinement pass | Fast iteration during development |
+| `4` (default) | Full evaluate-optimize loop | Production-quality post generation |
+| `6+` | Diminishing returns, higher cost | Rarely needed; profiles are the better lever |
+
+<Tip>
+If output quality is low, improving the writing profiles usually has more impact than increasing `num_reviews`. Start with the [character profile](/writing/profiles) and [terminology profile](/writing/profiles) before raising the iteration count.
+</Tip>
+
+<Warning>
+Settings are cached with `@lru_cache` on `get_settings()`. If you change `.env` while the server is running, restart the server for the new values to take effect.
+</Warning>

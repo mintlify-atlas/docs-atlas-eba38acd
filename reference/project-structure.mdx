@@ -1,0 +1,145 @@
+---
+title: "Project structure: repository and source code layout"
+description: "Map the repository structure to understand where each component lives, from MCP server entrypoints to config, evaluation code, and scripts."
+---
+
+The repository is organised so that each MCP server is a self-contained package under `src/`, sharing no runtime code with the other. Configuration files at the root (`Makefile`, `.mcp.json`, `.env.example`) tie everything together.
+
+## Directory tree
+
+```
+├── src/
+│   ├── research/              # Deep Research Agent MCP server
+│   │   ├── server.py          # FastMCP entry point
+│   │   ├── config/            # Settings, constants, prompt templates
+│   │   ├── models/            # Pydantic schemas for structured LLM output
+│   │   ├── app/               # Business logic handlers
+│   │   ├── tools/             # MCP tool implementations
+│   │   ├── routers/           # MCP tool, resource, and prompt registration
+│   │   └── utils/             # Gemini client, file I/O, Opik, markdown helpers
+│   └── writing/               # LinkedIn Writer MCP server
+│       ├── server.py          # FastMCP entry point
+│       ├── profiles/          # Shipped markdown profiles (structure, terminology, character, branding)
+│       ├── config/            # Settings, constants, prompt templates
+│       ├── models/            # Pydantic schemas (Post, Review, Profiles)
+│       ├── app/               # Business logic handlers
+│       ├── evals/             # LLM judge metric, dataset upload, evaluation harness
+│       ├── tools/             # MCP tool implementations
+│       ├── routers/           # MCP tool, resource, and prompt registration
+│       └── utils/             # Gemini client, Imagen, Opik helpers
+├── datasets/                  # LinkedIn posts dataset with labels and splits
+├── examples/                  # Full end-to-end output samples (seed → research → posts → image)
+├── scripts/                   # Entrypoints and test scripts
+├── .mcp.json                  # MCP server configuration for harnesses
+├── Makefile                   # Command center
+└── .env.example               # Environment variable template
+```
+
+---
+
+## `src/research/` — Deep Research Agent
+
+The `deep-research` MCP server. Its job is to gather, analyse, and compile research from the web and YouTube.
+
+| Path | Purpose |
+|------|---------|
+| `server.py` | FastMCP entry point. Creates the server, calls the three `register_mcp_*` functions, and exposes the `mcp` module-level variable that `fastmcp run` picks up. |
+| `config/settings.py` | Pydantic Settings class. Reads `GOOGLE_API_KEY`, `OPIK_*`, `LOG_LEVEL`, and model overrides from `.env`. |
+| `config/constants.py` | File name constants (e.g. `MEMORY_FOLDER`, `RESEARCH_FILE`) shared across the package. |
+| `models/` | Pydantic schemas that structure Gemini's raw responses into typed objects before they are serialised to `.memory/`. |
+| `app/` | Business logic: the actual Gemini API calls, YouTube file processing, and research compilation logic. The `tools/` layer delegates here. |
+| `tools/` | One file per MCP tool (`deep_research_tool.py`, `analyze_youtube_video_tool.py`, `compile_research_tool.py`). Each reads from/writes to `working_dir` and calls `app/`. |
+| `routers/tools.py` | Registers `deep_research`, `analyze_youtube_video`, and `compile_research` with `@mcp.tool()`. |
+| `routers/resources.py` | Registers `resource://config/research` with `@mcp.resource()`. |
+| `routers/prompts.py` | Registers `research_workflow` with `@mcp.prompt()`. Contains the `WORKFLOW_INSTRUCTIONS` string. |
+| `utils/` | Shared helpers: Gemini client setup, file I/O utilities, Opik tracing context, markdown formatting. |
+
+---
+
+## `src/writing/` — LinkedIn Writer
+
+The `linkedin-writer` MCP server. Its job is to generate, refine, and illustrate LinkedIn posts using an evaluator-optimizer loop.
+
+| Path | Purpose |
+|------|---------|
+| `server.py` | FastMCP entry point. Same structure as the research server. |
+| `profiles/` | Four markdown files shipped with the package: `structure_profile.md`, `terminology_profile.md`, `character_profile.md`, `branding_profile.md`. These define writing style, vocabulary, tone, and visual identity. Exposed as the `profiles://all` resource. |
+| `config/settings.py` | Pydantic Settings class. Reads `GOOGLE_API_KEY`, `OPIK_*`, `LOG_LEVEL`, model overrides (`WRITER_MODEL`, `REVIEWER_MODEL`, `IMAGE_MODEL`), and `NUM_REVIEWS`. |
+| `config/constants.py` | File name constants (`GUIDELINE_FILE`, `RESEARCH_FILE`, `POST_FILE`, `MEMORY_FOLDER`). |
+| `models/` | Pydantic schemas: `Post` (post content), `Review` (single critique item), `PostReviews` (list of reviews per iteration), `GeneratePostResult` (final + all versions + all reviews). |
+| `app/generate_post.py` | Core evaluate-optimize loop: `generate_post(guideline, research)`. Single source of truth used by both MCP tools and the evals harness. |
+| `app/post_writer_handler.py` | `write_post()` and `edit_post()` — Gemini calls for initial generation and iterative editing. |
+| `app/post_reviewer_handler.py` | `review_post()` — Gemini call that produces structured critique of the current post. |
+| `app/profile_loader.py` | `load_profiles()` — reads the four markdown profiles from `profiles/` into typed objects. |
+| `app/dataset_loader.py` | `load_examples()` — loads LinkedIn post examples used as few-shot context during generation. |
+| `evals/` | LLM-as-judge evaluation: metric definition, dataset upload scripts, and the evaluation harness that scores generated posts against quality criteria using Opik. |
+| `tools/` | One file per MCP tool (`generate_post_tool.py`, `edit_post_tool.py`, `generate_image_tool.py`). Each handles file I/O and delegates to `app/`. |
+| `routers/tools.py` | Registers `generate_post`, `edit_post`, and `generate_image` with `@mcp.tool()`. |
+| `routers/resources.py` | Registers `config://settings` and `profiles://all` with `@mcp.resource()`. |
+| `routers/prompts.py` | Registers `linkedin_post_workflow` with `@mcp.prompt()`. Contains the `WORKFLOW_INSTRUCTIONS` string. |
+| `utils/` | Gemini client setup, Gemini Flash Image (Imagen) helper, Opik tracing context. |
+
+---
+
+## Root-level files and directories
+
+### `datasets/`
+
+Pre-built LinkedIn posts dataset. Contains seeds, guidelines, research documents, ground truth posts, and generated outputs. Used for batch runs (`make run-dataset-writing`) and LLM judge evaluation (`make eval-dev`, `make eval-test`).
+
+### `examples/`
+
+Full end-to-end output samples from real pipeline runs. Each subdirectory contains the seed, research brief, all post drafts, review JSON files, the final post, and the generated image. Useful for understanding what each stage produces before running the pipeline yourself.
+
+### `scripts/`
+
+Python entrypoints for terminal-based workflows:
+
+| Script | Purpose |
+|--------|---------|
+| `test_research_workflow.py` | Runs the research pipeline on a sample topic and writes `research.md` to a test directory. |
+| `test_writing_workflow.py` | Runs the writing pipeline against an existing `research.md`. |
+| `run_dataset_writing.py` | Batch research + writing run over all dataset posts. |
+| `run_evaluation.py` | LLM judge evaluation on a specified dataset split. |
+| `run_online_evaluation.py` | Generate posts on the fly and score them immediately. |
+| `upload_eval_dataset.py` | Upload the evaluation dataset to Opik. |
+
+### `.mcp.json`
+
+Configures both MCP servers for auto-start in Claude Code, Cursor, and other MCP-compatible harnesses. Both servers use `uv run fastmcp run <server.py>` over stdio transport. See [MCP server design](/concepts/mcp-design) for a full explanation.
+
+### `Makefile`
+
+The command centre. Every common operation has a named target:
+
+```bash
+make run-research-server       # Start the research MCP server manually
+make run-writing-server        # Start the writing MCP server manually
+make test-end-to-end           # Run research + writing pipeline end-to-end
+make eval-dev                  # LLM judge on dev split
+make format-fix                # Auto-format with ruff
+make lint-fix                  # Auto-fix linting issues with ruff
+```
+
+### `.env.example`
+
+Template for the `.env` file. Copy it to `.env` and fill in `GOOGLE_API_KEY` before starting either server. See [Environment variables](/reference/environment-variables) for the full list.
+
+---
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="MCP server design" icon="server" href="/concepts/mcp-design">
+    How tools, resources, and prompts are wired together inside each server.
+  </Card>
+  <Card title="Environment variables" icon="key" href="/reference/environment-variables">
+    All supported environment variables with types, defaults, and required status.
+  </Card>
+  <Card title="Running MCP servers" icon="play" href="/running/mcp-servers">
+    How to connect the servers to a harness or start them manually.
+  </Card>
+  <Card title="Running scripts" icon="terminal" href="/running/scripts">
+    Terminal-based workflow commands via Make and uv.
+  </Card>
+</CardGroup>

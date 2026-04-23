@@ -1,0 +1,84 @@
+---
+title: "Evaluate LinkedIn posts with LLM-as-judge scoring pipeline"
+description: "Run an automated evaluation pipeline that scores generated LinkedIn posts against writing profiles and guidelines using the Opik observability platform."
+---
+
+Manually reviewing every generated post is slow and inconsistent. This workshop ships a pre-built LLM-as-judge pipeline that scores posts automatically, letting you measure whether prompt or pipeline changes actually improve output quality — rather than relying on gut feel.
+
+The judge evaluates each post against the same three writing profiles the writer uses (structure, terminology, and character), so quality criteria stay consistent across every run. [Opik](https://www.comet.com/site/products/opik/) logs each experiment, so you can compare scores across runs and track progress over time.
+
+## How the pipeline works
+
+Each evaluation mode follows the same basic flow:
+
+<Steps>
+  <Step title="Upload the dataset to Opik">
+    The dataset — seeds, guidelines, research docs, ground truth posts, and generated outputs — is uploaded to an Opik dataset. Each `make eval-*` command does this automatically before running.
+  </Step>
+  <Step title="Score each post with the LLM judge">
+    `BinaryLLMJudgeMetric` sends each generated post to a Gemini model with the guideline, research context, and writing profiles. The model returns a `pass` or `fail` label and a short critique.
+  </Step>
+  <Step title="Compute F1 against expert labels">
+    For splits with human-annotated labels (`dev_evaluator`, `test_evaluator`), the pipeline computes F1 to measure how well the judge agrees with expert annotations. The online mode skips this step because no labels exist.
+  </Step>
+  <Step title="Review results in Opik">
+    All scores, labels, and critiques are visible in the Opik dashboard. Compare experiments side by side to see whether a change improved or regressed quality.
+  </Step>
+</Steps>
+
+## Evaluation modes
+
+Three Make targets cover offline and online evaluation:
+
+| Command | Split | What it does |
+|---|---|---|
+| `make eval-dev` | `dev_evaluator` | Scores pre-generated posts; computes F1 against expert labels. Use during development to check judge alignment. |
+| `make eval-test` | `test_evaluator` | Scores pre-generated posts; computes F1 against expert labels. Use for final quality measurement. |
+| `make eval-online` | `online_test` | Generates posts on the fly using the full writing workflow, then scores them. Simulates production. |
+
+```bash
+make eval-dev       # LLM judge on dev split
+make eval-test      # LLM judge on test split
+make eval-online    # Generate + judge posts on the fly
+```
+
+<Note>
+Each command uploads the dataset to Opik before running. To upload without evaluating — for example, to browse items in the Opik UI — run `make upload-eval-dataset` on its own.
+</Note>
+
+## Offline vs. online evaluation
+
+**Offline evaluation** (`eval-dev`, `eval-test`) reads pre-generated posts stored in the dataset. This is fast and reproducible — useful for checking that judge behaviour is consistent and for comparing prompt changes without re-running the full writing pipeline.
+
+**Online evaluation** (`eval-online`) generates each post from scratch using the live writing workflow before judging it. This is slower but gives you a realistic signal on how the current pipeline performs end-to-end.
+
+<Tip>
+Run `eval-dev` frequently while iterating on prompts. Reserve `eval-test` for final validation so the test set stays uncontaminated by repeated runs.
+</Tip>
+
+## Prerequisites
+
+You need an Opik account and a valid `OPIK_API_KEY` in your `.env` file. Without these, dataset upload and experiment tracking will fail.
+
+```bash
+# .env
+OPIK_API_KEY=your_api_key_here
+OPIK_WORKSPACE=your_workspace   # optional — defaults to personal workspace
+```
+
+Sign up at [comet.com/site/products/opik](https://www.comet.com/site/products/opik/) if you don't have an account yet.
+
+<Warning>
+The online evaluation mode calls the full writing pipeline for every sample. Use `--nb-samples` (via the underlying Python script) to limit the run when iterating quickly.
+</Warning>
+
+## Explore further
+
+<CardGroup cols={2}>
+  <Card title="BinaryLLMJudgeMetric" icon="scale-balanced" href="/evaluation/llm-judge">
+    How the judge scores posts, what the prompt contains, and how to call the metric programmatically.
+  </Card>
+  <Card title="Dataset structure and splits" icon="database" href="/evaluation/dataset">
+    File naming conventions, data splits, and how to upload the dataset to Opik.
+  </Card>
+</CardGroup>

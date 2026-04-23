@@ -1,0 +1,143 @@
+---
+title: "Environment variables reference for both MCP servers"
+description: "Every supported environment variable for the deep-research and linkedin-writer servers, with types, defaults, and required status."
+---
+
+Both MCP servers load configuration from a `.env` file in the repository root using Pydantic Settings. The same file is shared between both servers—each server reads only the variables it knows about and ignores the rest.
+
+## Quick start
+
+```bash
+cp .env.example .env
+# Open .env and add your GOOGLE_API_KEY
+```
+
+The `.env.example` file contains the minimal template:
+
+```bash .env.example
+# Mandatory
+GOOGLE_API_KEY=...
+
+# Optional
+OPIK_API_KEY=...    # For observability and evals
+OPIK_WORKSPACE=...  # Opik workspace name
+```
+
+<Warning>
+`GOOGLE_API_KEY` is required. Both servers will refuse to start without it. All LLM calls (research, writing, image generation) use Google Gemini via this key.
+</Warning>
+
+---
+
+## Variable reference
+
+### API keys
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `GOOGLE_API_KEY` | Yes | — | Google Gemini API key. Used by both servers for all LLM and image generation calls. Obtain from [aistudio.google.com/apikey](https://aistudio.google.com/apikey). |
+| `OPIK_API_KEY` | No | `None` | Opik API key for observability and evaluation. If not set, tracing is disabled and the servers start normally. |
+
+---
+
+### Opik observability
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `OPIK_API_KEY` | No | `None` | API key to authenticate with Opik. |
+| `OPIK_WORKSPACE` | No | `None` | Opik workspace name. Required when your Opik account belongs to a workspace other than the default. |
+| `OPIK_PROJECT_NAME` | No | See per-server defaults below | Opik project name. Controls which project traces are grouped under in the Opik UI. Each server uses a different default so traces are separated. |
+
+**Per-server defaults for `OPIK_PROJECT_NAME`:**
+
+| Server | Default value |
+|--------|--------------|
+| `deep-research` | `research-agent` |
+| `linkedin-writer` | `writing-workflow` |
+
+If you set `OPIK_PROJECT_NAME` in `.env`, both servers will use the same value. To keep them separated, leave this variable unset and rely on the per-server defaults.
+
+---
+
+### Logging
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `LOG_LEVEL` | No | `20` (INFO) | Python logging level integer. Common values: `10` (DEBUG), `20` (INFO), `30` (WARNING), `40` (ERROR). |
+
+---
+
+### Deep Research server model configuration
+
+These variables are read by `src/research/config/settings.py`. They are not declared in `.env.example` because the defaults are appropriate for most use cases.
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `GEMINI_MODEL` | No | `gemini-3-flash-preview` | Gemini model used for web-grounded research queries. |
+| `YOUTUBE_TRANSCRIPTION_MODEL` | No | `gemini-3.1-pro-preview` | Gemini model used for YouTube video analysis. A more capable model is used here because video understanding is more demanding than text search. |
+
+---
+
+### LinkedIn Writer server model configuration
+
+These variables are read by `src/writing/config/settings.py`.
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `WRITER_MODEL` | No | `gemini-3-flash-preview` | Gemini model used for post generation and editing. |
+| `REVIEWER_MODEL` | No | `gemini-3-flash-preview` | Gemini model used for post review and critique. |
+| `IMAGE_MODEL` | No | `gemini-2.5-flash-image` | Gemini model used for LinkedIn image generation via Gemini Flash Image. |
+| `NUM_REVIEWS` | No | `4` | Number of review/edit iterations in the `generate_post` evaluate-optimize loop. Higher values improve quality but increase latency and cost. |
+
+---
+
+## How settings are loaded
+
+Both servers use Pydantic Settings with `env_file=".env"`. The settings class is instantiated once at startup and cached with `@lru_cache`:
+
+```python src/research/config/settings.py
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env", extra="ignore", env_file_encoding="utf-8"
+    )
+
+    google_api_key: SecretStr = Field(
+        alias="GOOGLE_API_KEY",
+        description="The API key for the Google Gemini API"
+    )
+    opik_project_name: str = Field(
+        default="research-agent",
+        alias="OPIK_PROJECT_NAME",
+        description="Opik project name",
+    )
+    # ... other fields
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+```
+
+`extra="ignore"` means unknown variables in `.env` are silently ignored—you can safely have variables from both servers in the same file without errors.
+
+<Note>
+API key values are stored as `SecretStr` and are never returned in plain text. The `resource://config/research` and `config://settings` resources expose only whether a key is set (`has_google_api_key: true/false`), not its value.
+</Note>
+
+---
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="Project structure" icon="folder-tree" href="/reference/project-structure">
+    Where settings.py and other configuration files live in the repository.
+  </Card>
+  <Card title="MCP tools reference" icon="book" href="/reference/mcp-tools">
+    Complete reference for all six MCP tools, including parameters affected by settings.
+  </Card>
+  <Card title="Research server configuration" icon="gear" href="/research/configuration">
+    Research-specific configuration options in detail.
+  </Card>
+  <Card title="Writing server configuration" icon="gear" href="/writing/configuration">
+    Writing-specific configuration options including num_reviews and model overrides.
+  </Card>
+</CardGroup>

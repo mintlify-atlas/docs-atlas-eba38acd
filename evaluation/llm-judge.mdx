@@ -1,0 +1,154 @@
+---
+title: "BinaryLLMJudgeMetric: automated post quality scoring"
+description: "How BinaryLLMJudgeMetric scores LinkedIn posts as pass/fail against writing profiles, guideline adherence, and research accuracy without ground truth."
+---
+
+`BinaryLLMJudgeMetric` evaluates each generated post without comparing it to a reference post. Instead, it checks whether the post follows the same three writing profiles the writer uses — structure, terminology, and character — and whether it correctly addresses the guideline topic. This makes it usable on any generated post, including those produced on the fly during online evaluation.
+
+The metric is a subclass of Opik's `BaseMetric`, so it integrates directly into `opik.evaluation.evaluate()` and logs results to the Opik dashboard automatically.
+
+## How it works
+
+When you instantiate `BinaryLLMJudgeMetric`, it:
+
+1. Loads the structure, terminology, and character profiles from the shipped markdown files.
+2. Loads few-shot examples from the `train_evaluator` split — entries that have both a `label` and a `critique` from expert annotation.
+3. Builds a `JUDGE_PROMPT` template that includes the profiles, the few-shot examples, and placeholders for the guideline, research, and generated post.
+
+At score time, the metric sends the completed prompt to a Gemini model configured for structured JSON output using the `JudgeResult` schema. The model returns a label (`pass` or `fail`) and a short critique, which the metric converts to an Opik `ScoreResult` (`1.0` for pass, `0.0` for fail).
+
+## The judge prompt
+
+The `JUDGE_PROMPT` template instructs the model to act as an expert LinkedIn content evaluator. It injects:
+
+- `{structure_profile}` — rules covering post length, paragraph formatting, hook placement, and call-to-action requirements.
+- `{terminology_profile}` — banned AI slop expressions, banned marketing terms, active voice rules, and punctuation constraints.
+- `{character_profile}` — tone, voice, and persona guidelines specific to Paul Iusztin's writing style.
+- `{few_shot_section}` — formatted examples from `train_evaluator` showing how to apply the labeling logic.
+- `{guideline}` — the brief that was used to generate the post.
+- `{research}` — the research context used during generation (or `<none>` if absent).
+- `{generated_post}` — the post to evaluate.
+
+The prompt explicitly tells the model to leave room for creativity and to flag only major violations, not minor stylistic differences.
+
+## What counts as a failure
+
+The prompt instructs the judge to label a post `fail` only for violations that materially break the output:
+
+<AccordionGroup>
+  <Accordion title="Banned expressions">
+    The post uses expressions listed in the terminology profile as AI slop or marketing language — for example: "delve", "tapestry", "leverage", "robust", "seamlessly", "game-changing", or "revolutionize".
+  </Accordion>
+  <Accordion title="Off-topic content">
+    The post completely misses the core topic described in the guideline or research. Partial coverage or a different angle is acceptable; a fully unrelated post is not.
+  </Accordion>
+  <Accordion title="Structural violations">
+    Major structural problems: the post is far too long, has no hook in the first two lines, has no call-to-action, uses markdown headers that LinkedIn does not render, or consists of a single wall-of-text paragraph.
+  </Accordion>
+  <Accordion title="Wrong tone">
+    The post sounds robotic, corporate, salesy, dismissive, condescending, or preachy — any tone the character profile explicitly bans.
+  </Accordion>
+  <Accordion title="Passive voice throughout">
+    The post uses passive voice consistently or addresses the reader as "one" instead of "you", violating the terminology profile's voice rules.
+  </Accordion>
+</AccordionGroup>
+
+## JudgeResult schema
+
+The model output is validated against a Pydantic model before being converted to a `ScoreResult`:
+
+<ResponseField name="label" type="string" required>
+  Binary verdict: `"pass"` if the post meets quality criteria, `"fail"` if it contains a major violation. Converted to `1.0` or `0.0` in the `ScoreResult`.
+</ResponseField>
+
+<ResponseField name="critique" type="string" required>
+  A 1–3 sentence explanation of the decision. Included as the `reason` field in the `ScoreResult`.
+</ResponseField>
+
+## score() parameters
+
+Both `score()` and `ascore()` accept the same arguments:
+
+<ParamField path="body.guideline" type="string" required>
+  The guideline document that was used to generate the post. Provides the judge with the intended topic, angle, audience, and key points.
+</ParamField>
+
+<ParamField path="body.research" type="string" required>
+  The research context used during generation. Pass an empty string if no research was used — the prompt will substitute `<none>`.
+</ParamField>
+
+<ParamField path="body.output" type="string" required>
+  The generated LinkedIn post to evaluate.
+</ParamField>
+
+## Usage
+
+### Standalone scoring
+
+```python
+from writing.evals.metric import BinaryLLMJudgeMetric
+
+metric = BinaryLLMJudgeMetric()
+
+result = metric.score(
+    guideline="# LinkedIn Post Guideline\n\nTopic: why single-agent architectures outperform multi-agent setups...",
+    research="Research context from deep_research tool...",
+    output="We planned 12 AI agents and shipped 1. It worked better.\n\n...",
+)
+
+print(result.value)   # 1.0 (pass) or 0.0 (fail)
+print(result.reason)  # "[pass] The post addresses the topic..."
+```
+
+### Async scoring
+
+```python
+result = await metric.ascore(
+    guideline=guideline,
+    research=research,
+    output=generated_post,
+)
+```
+
+### Within an Opik evaluation
+
+The metric integrates directly with `opik.evaluation.evaluate()`. The evaluation harness calls `score()` automatically for each dataset item, passing `guideline`, `research`, and `output` from the task function's return value.
+
+```python
+from opik import evaluation
+from writing.evals.metric import BinaryLLMJudgeMetric
+
+metric = BinaryLLMJudgeMetric()
+
+result = evaluation.evaluate(
+    dataset=dataset,
+    task=my_task_function,   # must return {"guideline": ..., "research": ..., "output": ...}
+    scoring_metrics=[metric],
+)
+```
+
+## Custom model
+
+By default, `BinaryLLMJudgeMetric` uses the `reviewer_model` from application settings. You can override it at instantiation:
+
+```python
+metric = BinaryLLMJudgeMetric(
+    name="my_judge",
+    model="gemini-2.5-flash",
+)
+```
+
+<Note>
+The model must support structured JSON output via `response_mime_type="application/json"` and `response_schema` in the Google GenAI SDK.
+</Note>
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="Evaluation overview" icon="chart-line" href="/evaluation/overview">
+    The three evaluation modes and how Opik tracks scores across runs.
+  </Card>
+  <Card title="Dataset structure and splits" icon="database" href="/evaluation/dataset">
+    How the dataset is organized and which splits feed the judge.
+  </Card>
+</CardGroup>

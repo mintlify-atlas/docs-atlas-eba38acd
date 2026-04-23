@@ -1,0 +1,105 @@
+---
+title: "LinkedIn posts dataset: seeds, guidelines, and splits"
+description: "Explore the pre-built LinkedIn posts evaluation dataset: its file naming conventions, four data splits, expert annotations, and how to upload it to Opik."
+---
+
+The workshop ships a ready-to-use dataset at `datasets/linkedin_paul_iusztin/`. It contains 20 real LinkedIn posts sampled from Paul Iusztin's profile — all with more than 150 engagement interactions — along with every artifact the pipeline needs to reproduce each post and evaluate the output.
+
+You do not need to build this dataset yourself. Upload it to Opik with a single command, then use it as the ground truth for evaluation runs.
+
+## What the dataset contains
+
+Each post in the dataset is a collection of files grouped by a URL-friendly slug. For a post with slug `{slug}`, the directory contains:
+
+| File | Description |
+|---|---|
+| `{slug}.md` | Ground truth post (the real post published on LinkedIn) |
+| `{slug}_seed.md` | Research seed — the initial topic brief with key questions and reference links |
+| `{slug}_guideline.md` | Writing guideline — angle, audience, key points, and tone brief |
+| `{slug}_research.md` | Compiled research output from the Deep Research Agent |
+| `{slug}_generated.md` | Generated post produced by the LinkedIn Writing Workflow |
+| `{slug}.jpg` / `{slug}.gif` | Original media attached to the post (where available) |
+
+The `index.yaml` file at the root of the directory maps every slug to its files, metadata (LinkedIn URN, reaction counts), scope assignments, and expert annotations.
+
+## Dataset location
+
+```
+datasets/
+└── linkedin_paul_iusztin/
+    ├── index.yaml                          # Master index with all metadata and scopes
+    ├── {slug}.md                           # Ground truth post
+    ├── {slug}_seed.md                      # Research seed
+    ├── {slug}_guideline.md                 # Writing guideline
+    ├── {slug}_research.md                  # Research document
+    ├── {slug}_generated.md                 # Generated post
+    └── {slug}.jpg / {slug}.gif             # Post media (where available)
+```
+
+## Data splits
+
+Each entry in `index.yaml` has a `scope` field — a list of one or more string tags that assign the entry to specific pipeline stages. The evaluation pipeline uses four scopes:
+
+| Scope | Used for | Has expert label? |
+|---|---|---|
+| `train_evaluator` | Few-shot examples loaded into the `JUDGE_PROMPT` to calibrate the LLM judge | Yes |
+| `dev_evaluator` | Development evaluation — score pre-generated posts, compute F1 against expert labels | Yes |
+| `test_evaluator` | Final evaluation — held-out test set, compute F1 against expert labels | Yes |
+| `online_test` | Online evaluation — generate posts on the fly, then score them; no F1 because expert labels are not used | Optional |
+
+<Note>
+An entry can belong to multiple scopes simultaneously. For example, entries with `train_generator` in their scope provide few-shot examples for the post writer, while entries tagged `train_image_generator` provide image examples for the image generator. Scopes are additive.
+</Note>
+
+## Expert annotations
+
+Entries in `train_evaluator`, `dev_evaluator`, and `test_evaluator` include two extra fields in `index.yaml`:
+
+- **`label`**: `"pass"` or `"fail"` — a binary human judgment of whether the generated post meets quality standards.
+- **`critique`**: A 1–3 sentence explanation of the label — specific about which profile rule was violated or why the post passed.
+
+These annotations come from expert review and serve two purposes:
+1. **Few-shot calibration** — `train_evaluator` annotations are injected into the judge prompt to show the model how to apply the labeling logic.
+2. **F1 scoring** — `dev_evaluator` and `test_evaluator` annotations are used to measure judge accuracy against human judgments after evaluation.
+
+## Uploading to Opik
+
+The evaluation commands upload the dataset automatically. To upload without running evaluation — for example to browse items in the Opik UI first — run:
+
+```bash
+make upload-eval-dataset
+```
+
+This calls `scripts/upload_eval_dataset.py`, which uploads one Opik dataset per evaluation split (`linkedin-posts-dev_evaluator`, `linkedin-posts-test_evaluator`, etc.).
+
+Each item in the uploaded dataset has these flat fields for easy reading in the Opik UI:
+
+| Field | Source |
+|---|---|
+| `slug` | Unique post identifier |
+| `guideline` | Contents of `{slug}_guideline.md` |
+| `research` | Contents of `{slug}_research.md` |
+| `generated_post` | Contents of `{slug}_generated.md` |
+| `label` | Expert annotation (`"pass"` / `"fail"`) |
+| `critique` | Expert annotation explanation |
+
+The online evaluation upload omits `generated_post` and `label` — the evaluation task generates the post on the fly and the judge produces the label.
+
+## Browsing in Opik
+
+After uploading, open your Opik workspace and navigate to the **Datasets** section. Each split appears as a separate dataset named `linkedin-posts-{split}`. You can inspect individual items, filter by label, and compare generated posts against guidelines before running evaluation.
+
+<Tip>
+Upload the dataset first with `make upload-eval-dataset`, then open Opik to review the items and confirm the data looks correct before running a full evaluation pass.
+</Tip>
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="Evaluation overview" icon="chart-line" href="/evaluation/overview">
+    The three evaluation modes and how Opik tracks scores across runs.
+  </Card>
+  <Card title="BinaryLLMJudgeMetric" icon="scale-balanced" href="/evaluation/llm-judge">
+    How the judge uses dataset splits for few-shot calibration and scoring.
+  </Card>
+</CardGroup>

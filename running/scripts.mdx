@@ -1,0 +1,127 @@
+---
+title: "Test and batch-run agent workflows from the terminal"
+description: "Use make commands to smoke-test the research and writing workflows, run batches over the full dataset, and verify your setup end-to-end without a harness."
+---
+
+The `scripts/` directory contains Python entrypoints that connect to the MCP servers as clients and drive the full workflow programmatically. All commands are surfaced through the `Makefile` so you don't have to remember the underlying script arguments. This is the recommended way to verify your setup and run batch jobs.
+
+## Test workflows
+
+These commands run the pipeline against a fixed sample from the dataset — useful for confirming your environment is correctly configured.
+
+### Research workflow
+
+```bash
+make test-research-workflow
+```
+
+What it does:
+1. Creates `test_logic/` if it doesn't exist.
+2. Copies the sample seed file from `datasets/linkedin_paul_iusztin/` into `test_logic/seed.md`.
+3. Runs `scripts/test_research_workflow.py` with `--working-dir test_logic --iterations 2`.
+
+The script connects to the `deep-research` MCP server as a FastMCP client and executes three steps:
+- Calls `deep_research` for each query (2 iterations by default, using sample queries about AI agent architectures and MCP).
+- Optionally calls `analyze_youtube_video` if a URL is provided via `--youtube-url`.
+- Calls `compile_research` to produce the final `test_logic/research.md`.
+
+Output: `test_logic/research.md`
+
+### Writing workflow
+
+```bash
+make test-writing-workflow
+```
+
+What it does:
+1. Creates `test_logic/` if it doesn't exist.
+2. Copies the sample guideline into `test_logic/guideline.md`.
+3. Uses the existing `test_logic/research.md` if present, or copies the pre-built research file from the dataset.
+4. Runs `scripts/test_writing_workflow.py` with `--working-dir test_logic`.
+
+The script connects to the `linkedin-writer` MCP server as a FastMCP client and executes three steps:
+- Calls `generate_post` (includes an internal evaluate-optimize loop).
+- Calls `edit_post` with a sample human feedback string to demonstrate the editing tool.
+- Calls `generate_image` to produce a post image.
+
+Output: `test_logic/post.md` and `test_logic/post_image.png`
+
+<Warning>
+  `make test-writing-workflow` requires `test_logic/research.md` to exist. Run `make test-research-workflow` first, or use `make test-end-to-end` which chains both steps automatically.
+</Warning>
+
+### End-to-end test
+
+```bash
+make test-end-to-end
+```
+
+Runs `make test-research-workflow` followed by `make test-writing-workflow` in sequence. This is the fastest way to confirm the full pipeline works after initial setup.
+
+## Dataset commands
+
+The `datasets/linkedin_paul_iusztin/` directory contains a pre-built dataset of LinkedIn posts with paired files for each entry:
+
+```
+datasets/linkedin_paul_iusztin/
+└── {slug}_seed.md          # research brief with key questions and reference links
+└── {slug}_guideline.md     # post guideline (angle, audience, key points, tone)
+└── {slug}_research.md      # pre-built research document
+└── {slug}_generated.md     # generated post (output from the writing workflow)
+└── {slug}.md               # ground truth post (human-written original)
+└── {slug}.jpg / .gif       # original post image
+```
+
+The dataset is used for both batch generation runs and evaluation. The `index.yaml` file in the same directory lists all slugs and is read by the dataset scripts.
+
+### Run full dataset with images
+
+```bash
+make run-dataset-writing
+```
+
+Runs `scripts/run_dataset_writing.py --output-dir test_all --run-research`. For each entry in the dataset index, the script:
+1. Creates `test_all/{slug}/` as the working directory.
+2. Copies the guideline and seed files into it.
+3. Runs the research workflow (calls `deep_research` using the seed as context, then `compile_research`).
+4. Runs the writing workflow (calls `generate_post`, then `generate_image`).
+5. Skips entries where `test_all/{slug}/post.md` already exists.
+
+Up to 5 entries are processed in parallel by default.
+
+Output: `test_all/{slug}/research.md`, `test_all/{slug}/post.md`, `test_all/{slug}/post_image.png`
+
+### Run full dataset without images
+
+```bash
+make run-dataset-writing-no-image
+```
+
+Identical to `make run-dataset-writing` but passes `--skip-image` to the script. Image generation is skipped, which reduces runtime and avoids Imagen API calls.
+
+<Tip>
+  Use `make run-dataset-writing-no-image` when iterating on the writing prompt or evaluator logic — it's significantly faster since it skips the image generation step.
+</Tip>
+
+## Output directories
+
+| Command | Output directory |
+|---------|-----------------|
+| `make test-research-workflow` | `test_logic/` |
+| `make test-writing-workflow` | `test_logic/` |
+| `make test-end-to-end` | `test_logic/` |
+| `make run-dataset-writing` | `test_all/{slug}/` |
+| `make run-dataset-writing-no-image` | `test_all/{slug}/` |
+
+<Note>
+  The `test_logic/` directory is the working directory for all smoke test commands. It is created automatically if it doesn't exist. The `test_all/` directory holds per-slug output from the full dataset run.
+</Note>
+
+<CardGroup cols={2}>
+  <Card title="MCP server setup" icon="server" href="/running/mcp-servers">
+    Connect both servers to Claude Code or Cursor for interactive use.
+  </Card>
+  <Card title="Evaluation" icon="chart-bar" href="/evaluation/overview">
+    Score generated posts with the LLM-as-judge pipeline using Opik.
+  </Card>
+</CardGroup>

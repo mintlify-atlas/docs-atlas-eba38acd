@@ -1,0 +1,79 @@
+---
+title: "Real-World AI Agents Workshop: What You'll Build"
+description: "Learn to build two MCP servers — a Deep Research Agent and LinkedIn Writing Workflow — using Google Gemini and FastMCP in a hands-on workshop."
+keywords: ["AI agents", "MCP server", "FastMCP", "Gemini", "deep research", "LinkedIn", "evaluator-optimizer"]
+---
+
+This workshop takes you from zero to two fully functional, production-quality AI agent systems. You'll build a **Deep Research Agent** that uses Google Gemini with grounded search and native YouTube video analysis, and a **LinkedIn Writing Workflow** that refines posts through an evaluator-optimizer loop — both served as Model Context Protocol (MCP) servers and connected to a harness like Claude Code or Cursor.
+
+<CardGroup cols={2}>
+  <Card title="Deep Research Agent" icon="magnifying-glass" href="/research/overview">
+    Gemini-powered grounded search with Google Search and native YouTube video analysis. Outputs a structured `research.md`.
+  </Card>
+  <Card title="LinkedIn Writing Workflow" icon="pen-nib" href="/writing/overview">
+    Generate and refine LinkedIn posts through an evaluator-optimizer loop with LLM-as-judge scoring. Outputs `post.md` and an AI-generated image.
+  </Card>
+</CardGroup>
+
+## What the workshop is
+
+This is a hands-on, code-first workshop originally presented at AI Engineering Conference Europe. It distills the core agentic patterns from a full 34-lesson course into approximately two hours of focused building. You implement real systems — not toy demos — using the same tools and patterns used in production AI engineering.
+
+The two MCP servers you build are independently useful and compose into a single end-to-end pipeline:
+
+```
+topic seed → [deep_research] × N → analyze_youtube_video → compile_research → research.md
+research.md + guideline → generate_post → [review → edit] × N → post.md → generate_image
+```
+
+## Who this is for
+
+This workshop is for engineers who already write Python and have a working understanding of LLMs. You do not need prior experience with MCP, FastMCP, or multi-agent systems. Estimated completion time is about two hours.
+
+| Section | Estimated time |
+|---------|---------------|
+| Setup | ~15 min |
+| Deep Research Agent | ~40 min |
+| LinkedIn Writing Workflow | ~40 min |
+| Evaluation and polish | ~25 min |
+
+## What you'll learn
+
+Working through both servers gives you hands-on experience with six core agentic patterns:
+
+- **Tool-use agents** — letting the LLM decide which tools to call and when, rather than hard-coding a call sequence
+- **Evaluator-optimizer loop** — generate, review, and edit in cycles until the output meets a quality threshold
+- **Grounded search** — using Gemini with Google Search grounding to produce factual, citation-backed research
+- **Structured LLM output** — Pydantic schemas for type-safe model responses that integrate cleanly with downstream tools
+- **MCP server design** — registering tools, resources, and prompts with FastMCP so any compatible harness can orchestrate your workflow
+- **LLM-as-judge evaluation** — automated quality scoring with Opik so you can measure whether changes actually improve output
+
+## Tech stack
+
+| Component | Tool |
+|-----------|------|
+| LLM API | Google Gemini (`google-genai` SDK) |
+| MCP Framework | FastMCP |
+| Data validation | Pydantic |
+| Settings | Pydantic Settings |
+| Observability | Opik |
+| Image generation | Gemini Flash Image |
+| QA | Ruff |
+| Package manager | uv |
+
+## Where to go next
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Install dependencies, configure your API keys, and verify the full pipeline runs.
+  </Card>
+  <Card title="Architecture" icon="diagram-project" href="/architecture">
+    Understand the end-to-end system: how the two MCP servers connect and what data flows where.
+  </Card>
+  <Card title="Deep Research Agent" icon="magnifying-glass" href="/research/overview">
+    Dive into the research server: tools, configuration, and how grounded search works.
+  </Card>
+  <Card title="LinkedIn Writing Workflow" icon="pen-nib" href="/writing/overview">
+    Dive into the writing server: tools, profiles, and the evaluator-optimizer loop.
+  </Card>
+</CardGroup>

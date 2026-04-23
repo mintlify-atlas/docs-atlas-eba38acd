@@ -1,0 +1,214 @@
+---
+title: "MCP server design: tools, resources, and prompts explained"
+description: "Design FastMCP servers with tools, resources, and prompts, and learn how .mcp.json connects them to AI harnesses like Claude Code or Cursor."
+---
+
+The Model Context Protocol (MCP) is an open standard that lets AI harnesses—Claude Code, Cursor, and others—discover and invoke server-side capabilities without bespoke integration code. Each server advertises what it can do through three primitives: tools, resources, and prompts. FastMCP is the Python framework this workshop uses to build MCP servers with minimal boilerplate.
+
+## What MCP is and why it matters
+
+Before MCP, connecting an LLM to external functionality required custom API wrappers for every harness. MCP standardises the contract: a server declares its capabilities, and any MCP-compatible harness can use them without knowing anything about the server's internals.
+
+This workshop builds two MCP servers:
+
+- **`deep-research`** — runs Gemini-grounded research and compiles findings
+- **`linkedin-writer`** — generates, refines, and illustrates LinkedIn posts
+
+Both follow the same structure: a single `server.py` entrypoint, organised routers for each primitive type, and a `.mcp.json` file that tells harnesses how to start them.
+
+## The three MCP primitives
+
+<Tabs>
+  <Tab title="Tools">
+    **Tools are callable functions.** The harness (or the LLM driving it) invokes a tool with typed parameters, and the tool returns a result. Tools are the primary interaction mechanism.
+
+    Examples from this workshop:
+    - `deep_research(working_dir, query)` — searches the web and returns findings
+    - `generate_post(working_dir, delete_iterations)` — runs the evaluate-optimize loop
+
+    Tools can have side effects: writing files, calling APIs, running computation.
+  </Tab>
+  <Tab title="Resources">
+    **Resources are read-only data.** A resource exposes configuration, profiles, or other state that the harness can read but not modify. Resources use URI-style identifiers.
+
+    Examples from this workshop:
+    - `resource://config/research` — returns the research server's current settings (model names, feature flags)
+    - `config://settings` — returns the writing server's current settings
+    - `profiles://all` — returns the full markdown content of all four writing profiles
+
+    Resources never expose secret values—only whether a key is set.
+  </Tab>
+  <Tab title="Prompts">
+    **Prompts are guided workflows.** A prompt returns a string of instructions that the harness injects into the LLM's context. Prompts are the entry point for slash commands and structured workflows.
+
+    Examples from this workshop:
+    - `research_workflow` — instructs the harness how to orchestrate the three research tools
+    - `linkedin_post_workflow` — walks the harness through generate → image → edit-with-feedback
+  </Tab>
+</Tabs>
+
+## FastMCP decorators
+
+FastMCP uses Python decorators to register each primitive. The decorator reads the function's signature and docstring to build the capability's schema—the same schema the harness uses for discovery and the LLM uses for tool selection.
+
+```python
+from fastmcp import FastMCP
+
+mcp = FastMCP(name="my-server", version="0.1.0")
+
+@mcp.tool()
+async def my_tool(param: str) -> dict:
+    """Do something useful with param."""
+    ...
+
+@mcp.resource("resource://my/data")
+async def my_resource() -> dict:
+    """Return read-only configuration."""
+    ...
+
+@mcp.prompt()
+async def my_prompt() -> str:
+    """Return workflow instructions."""
+    ...
+```
+
+The three decorators map directly to the three MCP primitives: `@mcp.tool()`, `@mcp.resource()`, `@mcp.prompt()`.
+
+## The server creation pattern
+
+Both servers follow the same `create_mcp_server` pattern, defined in `server.py`:
+
+```python src/research/server.py
+from fastmcp import FastMCP
+from research.config.settings import get_settings
+from research.routers.prompts import register_mcp_prompts
+from research.routers.resources import register_mcp_resources
+from research.routers.tools import register_mcp_tools
+
+def create_mcp_server() -> FastMCP:
+    """Create and configure the MCP server instance."""
+    settings = get_settings()
+
+    mcp = FastMCP(
+        name=settings.server_name,
+        version=settings.version,
+    )
+
+    register_mcp_tools(mcp)
+    register_mcp_resources(mcp)
+    register_mcp_prompts(mcp)
+
+    return mcp
+
+mcp = create_mcp_server()
+
+if __name__ == "__main__":
+    mcp.run()
+```
+
+The `mcp` module-level variable is what `fastmcp run src/research/server.py` picks up at startup.
+
+## How routers organise primitives
+
+Rather than placing all registrations in `server.py`, each primitive type has its own router file. This keeps the server entrypoint clean and makes each capability category easy to find and test independently.
+
+```
+src/research/routers/
+├── tools.py       # register_mcp_tools(mcp)    — deep_research, analyze_youtube_video, compile_research
+├── resources.py   # register_mcp_resources(mcp) — resource://config/research
+└── prompts.py     # register_mcp_prompts(mcp)   — research_workflow
+
+src/writing/routers/
+├── tools.py       # register_mcp_tools(mcp)    — generate_post, edit_post, generate_image
+├── resources.py   # register_mcp_resources(mcp) — config://settings, profiles://all
+└── prompts.py     # register_mcp_prompts(mcp)   — linkedin_post_workflow
+```
+
+Each router exports a single `register_mcp_*` function that accepts the `FastMCP` instance and attaches its capabilities to it. `server.py` calls all three in sequence.
+
+## Tool registration example
+
+Here is the full tool registration for the research router, showing how docstrings drive tool selection:
+
+```python src/research/routers/tools.py
+def register_mcp_tools(mcp: FastMCP) -> None:
+    """Register all MCP tools with the server instance."""
+
+    @mcp.tool()
+    @opik.track(type="tool")
+    async def deep_research(working_dir: str, query: str) -> dict[str, Any]:
+        """Research a topic using Gemini with Google Search grounding.
+
+        Takes a topic or query, calls Gemini's grounded search API, and returns
+        structured research findings with sources.
+
+        Args:
+            working_dir: Path to the working directory.
+            query: The research topic or question to investigate.
+        """
+        return await deep_research_tool(working_dir, query)
+```
+
+The `@opik.track(type="tool")` decorator wraps the function with Opik observability so every tool call is traced automatically.
+
+<Note>
+Tools are registered as closures inside `register_mcp_tools`. This means they capture the `mcp` instance from the enclosing scope and are attached to it at call time. The pattern avoids global state and makes the registration explicit and testable.
+</Note>
+
+## How `.mcp.json` connects everything
+
+The `.mcp.json` file at the repository root tells any MCP-compatible harness how to start both servers:
+
+```json .mcp.json
+{
+  "mcpServers": {
+    "deep-research": {
+      "command": "uv",
+      "args": [
+        "run",
+        "fastmcp",
+        "run",
+        "src/research/server.py"
+      ],
+      "env": {
+        "ENV_FILE_PATH": ".env"
+      }
+    },
+    "linkedin-writer": {
+      "command": "uv",
+      "args": [
+        "run",
+        "fastmcp",
+        "run",
+        "src/writing/server.py"
+      ],
+      "env": {
+        "ENV_FILE_PATH": ".env"
+      }
+    }
+  }
+}
+```
+
+When you open the project in Claude Code or Cursor, the harness reads `.mcp.json`, starts both servers over stdio transport, and makes all six tools—plus resources and prompts—available in the session. No manual server startup is required.
+
+<Tip>
+The `uv run fastmcp run` command handles the virtual environment automatically. You do not need to activate a virtualenv before opening the project in your harness.
+</Tip>
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="Tool-use agents" icon="wrench" href="/concepts/tool-use-agents">
+    How the LLM autonomously decides which tools to call and when.
+  </Card>
+  <Card title="Running MCP servers" icon="play" href="/running/mcp-servers">
+    How to start the servers manually and connect them to a harness.
+  </Card>
+  <Card title="MCP tools reference" icon="book" href="/reference/mcp-tools">
+    Full parameter and return-value reference for all six tools.
+  </Card>
+  <Card title="Project structure" icon="folder-tree" href="/reference/project-structure">
+    Where every file lives in the repository.
+  </Card>
+</CardGroup>

@@ -1,0 +1,136 @@
+---
+title: "Connect both MCP servers to Claude Code and Cursor"
+description: "Start both MCP servers via .mcp.json and connect them to Claude Code or Cursor to invoke research and writing workflows interactively."
+---
+
+Both MCP servers start automatically when you open the project — `.mcp.json` configures the `deep-research` and `linkedin-writer` servers so any MCP-compatible harness can launch them without manual setup. Once connected, you can invoke guided workflows through MCP prompts or call individual tools directly for fine-grained control.
+
+## Available servers
+
+| Server | Tools | Prompt |
+|--------|-------|--------|
+| `deep-research` | `deep_research`, `analyze_youtube_video`, `compile_research` | `research_workflow` |
+| `linkedin-writer` | `generate_post`, `edit_post`, `generate_image` | `linkedin_post_workflow` |
+
+## How .mcp.json auto-starts the servers
+
+The `.mcp.json` file at the project root tells your harness how to launch both servers over stdio transport. No manual server management is required.
+
+```json .mcp.json
+{
+  "mcpServers": {
+    "deep-research": {
+      "command": "uv",
+      "args": [
+        "run",
+        "fastmcp",
+        "run",
+        "src/research/server.py"
+      ],
+      "env": {
+        "ENV_FILE_PATH": ".env"
+      }
+    },
+    "linkedin-writer": {
+      "command": "uv",
+      "args": [
+        "run",
+        "fastmcp",
+        "run",
+        "src/writing/server.py"
+      ],
+      "env": {
+        "ENV_FILE_PATH": ".env"
+      }
+    }
+  }
+}
+```
+
+The `ENV_FILE_PATH` variable points each server to your `.env` file so it can read `GOOGLE_API_KEY` and other settings at startup.
+
+## Connect to a harness
+
+<Steps>
+  <Step title="Clone the repository and configure your environment">
+    Make sure you have completed the [quickstart](/quickstart) steps — the `.env` file must exist with a valid `GOOGLE_API_KEY` before opening the project.
+  </Step>
+  <Step title="Open the project in your harness">
+    Open the project root in Claude Code or Cursor. Both harnesses detect `.mcp.json` automatically and start the servers.
+
+    <Tabs>
+      <Tab title="Claude Code">
+        Run Claude Code from the project root:
+
+        ```bash
+        claude
+        ```
+
+        Claude Code reads `.mcp.json` on startup and connects to both `deep-research` and `linkedin-writer` via stdio. You can confirm the servers are running by checking the MCP tool list in the session.
+      </Tab>
+      <Tab title="Cursor">
+        Open the project folder in Cursor:
+
+        1. Go to **File → Open Folder** and select the repository root.
+        2. Cursor detects `.mcp.json` and starts both servers automatically.
+        3. Confirm the servers are active in **Settings → MCP** (or the Cursor MCP panel).
+      </Tab>
+    </Tabs>
+  </Step>
+  <Step title="Invoke an MCP prompt or tool">
+    With both servers running, you can start a workflow by invoking an MCP prompt or calling a tool directly.
+  </Step>
+</Steps>
+
+## Invoke MCP prompts
+
+MCP prompts provide guided, step-by-step instructions for running the full workflow. Use these when you want the harness to walk you through the entire pipeline.
+
+- **`research_workflow`** — guides you through running `deep_research` queries, optionally calling `analyze_youtube_video`, and compiling the final `research.md` with `compile_research`.
+- **`linkedin_post_workflow`** — guides you through generating a LinkedIn post from `research.md` and a `guideline.md`, running review/edit cycles, and producing a final `post.md` and `post_image.png`.
+
+In Claude Code or Cursor, invoke a prompt by typing its name in the chat (or using the MCP prompt selector in the harness UI).
+
+## Call tools directly
+
+For fine-grained control, call individual tools without a guided prompt:
+
+**Deep Research tools:**
+
+```
+deep_research       — Run a grounded Gemini search query and save results
+analyze_youtube_video — Analyze a YouTube video and add to the research context
+compile_research    — Merge all research notes into a single research.md
+```
+
+**LinkedIn Writer tools:**
+
+```
+generate_post       — Generate a LinkedIn post with an internal evaluator-optimizer loop
+edit_post           — Edit the current post.md using human feedback
+generate_image      — Generate a post image with Gemini Flash Image
+```
+
+Pass `working_dir` (the path to your topic output folder, e.g. `outputs/my-topic/`) to each tool call.
+
+## Manual server start
+
+If you need to run the servers outside of a harness — for debugging or integration testing — start them directly with Make:
+
+```bash
+make run-research-server    # stdio transport
+make run-writing-server     # stdio transport
+```
+
+<Note>
+  These commands start the servers in stdio mode. They are intended for advanced use cases. For normal interactive use, let `.mcp.json` handle server startup through your harness.
+</Note>
+
+<CardGroup cols={2}>
+  <Card title="Slash command skills" icon="terminal" href="/running/skills">
+    Run guided workflows with /research, /write-post, and /research-and-write.
+  </Card>
+  <Card title="Scripts and smoke tests" icon="flask" href="/running/scripts">
+    Test and batch-run workflows from the terminal with make commands.
+  </Card>
+</CardGroup>

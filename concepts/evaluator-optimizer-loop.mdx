@@ -1,0 +1,145 @@
+---
+title: "Evaluator-optimizer loop: iterative AI output refinement"
+description: "Understand the generate-review-edit cycle used by the LinkedIn Writing Workflow to improve post quality through multiple automated feedback rounds."
+---
+
+Generating text in a single LLM call produces a draft—not a finished piece. The evaluator-optimizer loop treats generation as the starting point and runs automated feedback rounds to close the gap between a first draft and publication-ready output.
+
+## The pattern
+
+The loop has three phases that repeat:
+
+```
+research.md + guideline.md
+       ↓
+  generate post          ← one-shot write using profiles + examples
+       ↓
+  [review → edit] × N   ← N automated critique-and-revise cycles
+       ↓
+   post.md (final)
+```
+
+Each iteration hands the current post to a **reviewer** LLM that produces a structured critique, then to an **editor** LLM that applies that critique to produce an improved version. The output of each edit becomes the input for the next review.
+
+## How the LinkedIn Writing Workflow implements it
+
+The core logic lives in `src/writing/app/generate_post.py`. The same function is used by both the MCP `generate_post` tool and the evaluation harness, so the loop is tested through both paths.
+
+```python src/writing/app/generate_post.py
+async def generate_post(guideline: str, research: str) -> GeneratePostResult:
+    settings = get_settings()
+    profiles = load_profiles()
+    examples = load_examples()
+    post_examples_text = examples.format_post_examples()
+
+    # Step 1: Generate initial post
+    post = await write_post(guideline, research, profiles, post_examples_text)
+
+    versions: list[Post] = [post]
+    all_reviews: list[PostReviews] = []
+
+    # Step 2: Review/edit loop
+    for i in range(settings.num_reviews):
+        iteration = i + 1
+        reviews_result = await review_post(post, guideline, profiles)
+        all_reviews.append(reviews_result)
+        reviews = reviews_result.reviews
+
+        if not reviews:
+            # No issues found — skip the edit pass for this iteration
+            continue
+
+        post = await edit_post(
+            post, reviews, guideline, research, profiles, post_examples_text
+        )
+        versions.append(post)
+
+    return GeneratePostResult(post=post, versions=versions, reviews=all_reviews)
+```
+
+The number of iterations is controlled by `num_reviews` in `src/writing/config/settings.py`, which defaults to **4**.
+
+## The reviewer role
+
+The reviewer LLM reads the current post alongside the writing profiles and the original guideline, then produces a structured critique. It evaluates things like tone alignment, structure, accuracy relative to the research, and adherence to the style profiles.
+
+The output is a `PostReviews` object—a list of `Review` items, each describing a specific problem. If the reviewer finds nothing wrong, the edit pass is skipped for that iteration.
+
+## The editor role
+
+The editor LLM receives:
+
+- The current post text
+- The list of reviews from the reviewer
+- The original guideline and research (for grounding)
+- The writing profiles and post examples (for style context)
+
+It applies the reviews to produce a revised post. The revised post is appended to `versions` and becomes the input for the next review round.
+
+## Iteration count and defaults
+
+The `num_reviews` setting in `src/writing/config/settings.py` controls how many review–edit cycles run:
+
+```python src/writing/config/settings.py
+num_reviews: int = Field(
+    default=4, description="Number of review/edit iterations in generate_post"
+)
+```
+
+You can override this by setting `NUM_REVIEWS` in your `.env` file. More iterations generally improve quality but increase latency and cost.
+
+## Intermediate outputs
+
+When `delete_iterations=False` (the default), the `generate_post` tool writes every version to disk so you can inspect how the post evolved:
+
+| File | Contents |
+|------|----------|
+| `post_0.md` | Initial draft, before any review |
+| `post_1.md` | Post after review/edit iteration 1 |
+| `post_2.md` | Post after review/edit iteration 2 |
+| `post_N.md` | Post after review/edit iteration N |
+| `post.md` | Final post (same content as the last `post_N.md`) |
+| `.memory/reviews_1.json` | Structured reviews from iteration 1 |
+| `.memory/reviews_N.json` | Structured reviews from iteration N |
+
+Pass `delete_iterations=True` to the `generate_post` tool to skip saving intermediate files and keep only `post.md`.
+
+<Tip>
+Reading `post_0.md` alongside `post.md` is the quickest way to see what the loop changed. The differences are usually tighter hooks, removed redundancy, and stronger structure.
+</Tip>
+
+## Why this produces better output than one-shot generation
+
+<Tabs>
+  <Tab title="One-shot generation">
+    A single LLM call writes the post in one pass. The model has no mechanism to catch its own errors—vague hooks, repeated phrases, or off-tone sentences go unrevised.
+  </Tab>
+  <Tab title="Evaluator-optimizer loop">
+    Each review cycle gives the model a second opinion on its own output. Problems identified in round 1 are fixed before round 2 reviews the improved version. Compounding improvements across 4 iterations produce meaningfully tighter posts.
+  </Tab>
+</Tabs>
+
+The pattern also separates concerns: the writer model focuses on creation, the reviewer model focuses on critique. Neither is asked to do both at once, which reduces the chance of the model defending its own choices.
+
+## Connection to LLM-as-judge evaluation
+
+The automated evaluation pipeline uses the same feedback principle. Instead of a reviewer improving the post, an LLM judge scores it against quality criteria. The same idea—using an LLM to evaluate another LLM's output—applies in both the loop and the offline evaluation harness.
+
+See [LLM judge evaluation](/evaluation/llm-judge) for how this works in the evaluation pipeline.
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="Tool-use agents" icon="wrench" href="/concepts/tool-use-agents">
+    How the research agent autonomously selects and sequences tool calls.
+  </Card>
+  <Card title="LinkedIn Writing Workflow overview" icon="linkedin" href="/writing/overview">
+    High-level description of the writing server and its components.
+  </Card>
+  <Card title="generate_post tool reference" icon="file-pen" href="/reference/mcp-tools">
+    Full parameter and return-value reference for the generate_post tool.
+  </Card>
+  <Card title="LLM judge evaluation" icon="scale-balanced" href="/evaluation/llm-judge">
+    Automated quality scoring using the same feedback-loop principle.
+  </Card>
+</CardGroup>

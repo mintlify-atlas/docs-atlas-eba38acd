@@ -1,0 +1,128 @@
+---
+title: "Configure the Deep Research Agent MCP server settings"
+description: "All settings for the research MCP server: Gemini model selection, Google API key, log level, and optional Opik observability for tracing."
+keywords: ["configuration", "settings", "GOOGLE_API_KEY", "Gemini", "Opik", "environment variables", "research agent"]
+---
+
+The research server is configured through a `Settings` class in `src/research/config/settings.py`, built on [Pydantic Settings](https://docs.pydantic.dev/latest/concepts/pydantic_settings/). All settings can be provided via a `.env` file at the project root or as environment variables. The file is loaded once and cached for the lifetime of the server process.
+
+## Minimal .env
+
+Only `GOOGLE_API_KEY` is required. Everything else has a default.
+
+```bash .env
+# Required
+GOOGLE_API_KEY=your_google_api_key_here
+
+# Optional — Opik observability
+OPIK_API_KEY=your_opik_api_key_here
+OPIK_WORKSPACE=your_workspace_name
+OPIK_PROJECT_NAME=research-agent
+```
+
+<Warning>
+The server will fail to start if `GOOGLE_API_KEY` is not set. All other settings have defaults and are optional.
+</Warning>
+
+## Settings reference
+
+### Server settings
+
+<ParamField path="body.server_name" type="string" default="Deep Research MCP Server">
+  The display name of the MCP server, passed to `FastMCP(name=...)` on startup. Appears in harness UIs and logs.
+</ParamField>
+
+<ParamField path="body.version" type="string" default="0.1.0">
+  The server version string, passed to `FastMCP(version=...)`.
+</ParamField>
+
+<ParamField path="body.log_level" type="number" default="20">
+  Python logging level integer. `20` is `logging.INFO`. Set to `10` for `DEBUG` verbosity. Controlled by the `LOG_LEVEL` environment variable.
+</ParamField>
+
+### LLM configuration
+
+<ParamField path="body.gemini_model" type="string" default="gemini-3-flash-preview">
+  The Gemini model used for `deep_research` grounded searches. This model receives the research query with Google Search grounding enabled and returns a detailed, cited answer.
+</ParamField>
+
+<ParamField path="body.youtube_transcription_model" type="string" default="gemini-3.1-pro-preview">
+  The Gemini model used for `analyze_youtube_video`. A more capable model is used here because native video understanding — watching, transcribing, and summarizing video content — is more demanding than web search grounding.
+</ParamField>
+
+### API keys
+
+<ParamField path="body.google_api_key" type="string" required>
+  Your Google Gemini API key. Set via the `GOOGLE_API_KEY` environment variable. Stored as a `SecretStr` — the value is never logged or exposed through the `resource://config/research` MCP resource (only its presence is indicated).
+
+  Get a key at [aistudio.google.com](https://aistudio.google.com/).
+</ParamField>
+
+### Opik observability
+
+Opik integration is optional. When configured, the server tracks every tool call and prompt invocation as a trace in your Opik project. This gives you a complete record of which queries were run, what Gemini returned, and how long each step took.
+
+<ParamField path="body.opik_api_key" type="string">
+  Your Opik API key. Set via `OPIK_API_KEY`. When absent, Opik monitoring is silently disabled — the server starts normally without it.
+</ParamField>
+
+<ParamField path="body.opik_workspace" type="string">
+  The Opik workspace name. Set via `OPIK_WORKSPACE`. Defaults to your personal workspace when not provided.
+</ParamField>
+
+<ParamField path="body.opik_project_name" type="string" default="research-agent">
+  The Opik project that traces are logged to. Set via `OPIK_PROJECT_NAME`. All `deep_research`, `analyze_youtube_video`, and `compile_research` tool calls appear under this project name in the Opik dashboard.
+</ParamField>
+
+## Full .env example
+
+```bash .env
+# ── Required ──────────────────────────────────────────────
+GOOGLE_API_KEY=AIza...
+
+# ── LLM models (optional overrides) ──────────────────────
+# gemini_model=gemini-3-flash-preview
+# youtube_transcription_model=gemini-3.1-pro-preview
+
+# ── Logging (optional) ───────────────────────────────────
+# LOG_LEVEL=10  # DEBUG
+
+# ── Opik observability (optional) ────────────────────────
+OPIK_API_KEY=op-...
+OPIK_WORKSPACE=my-workspace
+OPIK_PROJECT_NAME=research-agent
+```
+
+<Note>
+The `.env.example` file at the project root lists all supported variables. Copy it to `.env` and fill in your values before starting the server.
+</Note>
+
+## Configuration resource
+
+The server exposes the current configuration through an MCP resource at `resource://config/research`. You can read it from any MCP-compatible harness to inspect active settings without restarting the server.
+
+```python
+resource = await mcp.read_resource("resource://config/research")
+# Returns:
+# {
+#   "server_name": "Deep Research MCP Server",
+#   "version": "0.1.0",
+#   "gemini_model": "gemini-3-flash-preview",
+#   "youtube_transcription_model": "gemini-3.1-pro-preview",
+#   "has_google_api_key": true,
+#   "has_opik_api_key": false,
+#   "opik_workspace": null,
+#   "opik_project_name": "research-agent"
+# }
+```
+
+API key values are never included in the resource response — only `has_google_api_key` and `has_opik_api_key` boolean flags indicate whether the keys are present.
+
+<CardGroup cols={2}>
+  <Card title="Overview" icon="magnifying-glass" href="/research/overview">
+    How the agent works, the research_workflow prompt, and MCP server setup.
+  </Card>
+  <Card title="MCP tools reference" icon="wrench" href="/research/tools">
+    Full parameter and return value documentation for all three research tools.
+  </Card>
+</CardGroup>

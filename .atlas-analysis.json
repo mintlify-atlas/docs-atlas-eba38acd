@@ -1,0 +1,104 @@
+{
+  "projectType": "ai-ml",
+  "projectName": "Real-World AI Agents Workshop",
+  "projectDescription": "A hands-on workshop for building a multi-agent AI system — a Deep Research Agent and LinkedIn Writing Workflow — both served as MCP servers and orchestrated by harnesses like Claude Code or Cursor.",
+  "theme": "palm",
+  "primaryColor": "#4F46E5",
+  "lightColor": "#818CF8",
+  "darkColor": "#3730A3",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Workshop",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "architecture"
+            ]
+          },
+          {
+            "group": "Deep Research Agent",
+            "pages": [
+              "research/overview",
+              "research/tools",
+              "research/configuration"
+            ]
+          },
+          {
+            "group": "LinkedIn Writing Workflow",
+            "pages": [
+              "writing/overview",
+              "writing/tools",
+              "writing/profiles",
+              "writing/configuration"
+            ]
+          },
+          {
+            "group": "Running the System",
+            "pages": [
+              "running/mcp-servers",
+              "running/skills",
+              "running/scripts"
+            ]
+          },
+          {
+            "group": "Evaluation",
+            "pages": [
+              "evaluation/overview",
+              "evaluation/llm-judge",
+              "evaluation/dataset"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Concepts",
+        "groups": [
+          {
+            "group": "Agentic Patterns",
+            "pages": [
+              "concepts/tool-use-agents",
+              "concepts/evaluator-optimizer-loop",
+              "concepts/mcp-design"
+            ]
+          },
+          {
+            "group": "Reference",
+            "pages": [
+              "reference/mcp-tools",
+              "reference/environment-variables",
+              "reference/project-structure"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Deep Research Agent using Gemini with Google Search grounding",
+    "YouTube video native analysis via Gemini",
+    "LinkedIn post generation with evaluator-optimizer loop",
+    "Both agents served as MCP servers via FastMCP",
+    "LLM-as-judge evaluation pipeline with Opik",
+    "Writing profiles (structure, terminology, character, branding) for consistent output",
+    "Pre-built slash command skills for guided workflows",
+    "End-to-end pipeline: research topic → compile → generate post → refine → image"
+  ],
+  "publicApiSurface": [
+    "deep_research(working_dir, query) — Gemini grounded search for a research query",
+    "analyze_youtube_video(working_dir, youtube_url) — Native Gemini YouTube video analysis",
+    "compile_research(working_dir) — Aggregate all research into research.md",
+    "generate_post(working_dir, delete_iterations) — LinkedIn post with evaluate-optimize loop",
+    "edit_post(working_dir, human_feedback, delete_iterations) — Edit post based on human feedback",
+    "generate_image(working_dir) — Generate LinkedIn post image with Gemini Flash Image",
+    "BinaryLLMJudgeMetric.score(guideline, research, output) — LLM-as-judge evaluation metric",
+    "MCP Prompt: research_workflow — Guided full research workflow",
+    "MCP Prompt: linkedin_post_workflow — Guided full LinkedIn post workflow",
+    "Skill /research — Deep research on a topic → research.md",
+    "Skill /write-post — Generate LinkedIn post from research",
+    "Skill /research-and-write — Full end-to-end pipeline"
+  ]
+}

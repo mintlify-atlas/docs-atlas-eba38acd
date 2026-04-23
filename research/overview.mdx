@@ -1,0 +1,94 @@
+---
+title: "Deep Research Agent: Gemini-powered web research tool"
+description: "A tool-use MCP agent that runs grounded Gemini searches, analyzes YouTube videos natively, and compiles all results into a structured research.md file."
+keywords: ["deep research", "Gemini", "grounded search", "YouTube", "MCP server", "FastMCP", "tool-use agent"]
+---
+
+The Deep Research Agent is an MCP server that turns a loosely defined topic into a structured, source-backed research brief. Rather than hard-coding a call sequence, it exposes three tools — `deep_research`, `analyze_youtube_video`, and `compile_research` — and lets the LLM harness decide how many queries to run, when to analyze videos, and when to stop. The final output is a `research.md` file that the LinkedIn Writing Workflow consumes downstream.
+
+## What the agent does
+
+The agent uses **Google Search grounding** to give Gemini access to live web results. When you call `deep_research`, Gemini issues a grounded search against the query, returns a detailed answer, and cites the sources it used. Each result is appended to `.memory/research_results.json` so that subsequent tool calls can build on earlier findings.
+
+YouTube video analysis works differently: Gemini receives the video URL directly via `FileData(file_uri=url)` and watches the video natively, producing a timestamped transcript with key insights. This does not rely on third-party transcript APIs.
+
+Once you have gathered enough material, `compile_research` reads everything from `.memory/` and produces a single `research.md` in the working directory.
+
+## The three-step workflow
+
+```
+user topic → deep_research × N → analyze_youtube_video (optional) → compile_research → research.md
+```
+
+<Steps>
+  <Step title="Run grounded searches">
+    Call `deep_research(working_dir, query)` once per research question. The agent breaks a broad topic into specific queries and calls this tool repeatedly. Each result — the answer text and cited sources — is appended to `.memory/research_results.json`.
+  </Step>
+  <Step title="Analyze YouTube videos (optional)">
+    If the user provides YouTube URLs, call `analyze_youtube_video(working_dir, youtube_url)` for each one. Gemini watches the video natively and saves a timestamped Markdown transcript to `.memory/transcripts/{video_id}.md`.
+  </Step>
+  <Step title="Compile into research.md">
+    Call `compile_research(working_dir)` once at the end. It reads all JSON results and transcripts from `.memory/`, merges them into a structured Markdown document, and writes it to `research.md` in the working directory.
+  </Step>
+</Steps>
+
+<Note>
+All intermediate data is stored under `.memory/` inside the working directory. The `.memory/` folder accumulates results across tool calls within a session, so `compile_research` always sees the full picture when it runs.
+</Note>
+
+## MCP server setup
+
+The research server is implemented with [FastMCP](https://github.com/jlowin/fastmcp) and registered in `.mcp.json` at the project root. Any MCP-compatible harness — Claude Code, Cursor — reads this file and starts both servers automatically when you open the project.
+
+```json .mcp.json
+{
+  "mcpServers": {
+    "deep-research": {
+      "command": "uv",
+      "args": ["run", "fastmcp", "run", "src/research/server.py"],
+      "env": {
+        "ENV_FILE_PATH": ".env"
+      }
+    }
+  }
+}
+```
+
+To start the server manually:
+
+```bash
+make run-research-server
+```
+
+The `create_mcp_server()` function in `src/research/server.py` assembles the FastMCP instance, registers tools, resources, and prompts, then configures logging and optional Opik monitoring before the server starts accepting connections.
+
+## The research_workflow prompt
+
+The server registers an MCP prompt named `research_workflow` that instructs the harness how to use the three tools together. Invoke it in your harness to get guided through the full flow:
+
+```
+research_workflow
+```
+
+The prompt tells the agent to:
+
+1. Break the user's topic into multiple specific queries.
+2. Call `deep_research` for each query, then review results for gaps.
+3. Call `analyze_youtube_video` for any YouTube URLs the user provided.
+4. Run additional `deep_research` calls if gaps remain.
+5. Call `compile_research` to finalize `research.md`.
+
+<Tip>
+You can also skip the prompt and call tools directly for fine-grained control — for example, if you already know exactly which queries to run.
+</Tip>
+
+## Explore further
+
+<CardGroup cols={2}>
+  <Card title="MCP tools reference" icon="wrench" href="/research/tools">
+    Full parameter and return value documentation for `deep_research`, `analyze_youtube_video`, and `compile_research`.
+  </Card>
+  <Card title="Configuration" icon="gear" href="/research/configuration">
+    Gemini model selection, API key setup, and Opik observability settings for the research server.
+  </Card>
+</CardGroup>

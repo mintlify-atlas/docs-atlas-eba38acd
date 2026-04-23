@@ -1,0 +1,216 @@
+---
+title: "LinkedIn Writing Workflow: MCP tools full reference"
+description: "Full reference for generate_post, edit_post, and generate_image — parameters, return values, and usage examples for the LinkedIn writing MCP server."
+---
+
+The `linkedin-writer` MCP server registers three tools. All tools are async and require a `working_dir` argument pointing to the directory that holds the input and output files. Call them through an MCP harness (Claude Code, Cursor) or use the `linkedin_post_workflow` prompt to get guided through the full sequence.
+
+<Note>
+All tools are tracked with Opik when `OPIK_API_KEY` is set. Each `generate_post` or `edit_post` call starts a new Opik thread for tracing the full review loop.
+</Note>
+
+---
+
+## `generate_post`
+
+Run the full evaluate-optimize loop: write an initial post from `guideline.md` and `research.md`, then repeat review → edit for `num_reviews` iterations. The final post is saved as `post.md`.
+
+### Parameters
+
+<ParamField path="working_dir" type="string" required>
+  Absolute or relative path to the working directory. Must contain `guideline.md` and `research.md`.
+</ParamField>
+
+<ParamField path="delete_iterations" type="boolean" default="false">
+  When `false` (default), saves all intermediate post versions (`post_0.md`, `post_1.md`, …) and review JSON files to `.memory/`. When `true`, only the final `post.md` is written.
+</ParamField>
+
+### Return value
+
+<ResponseField name="status" type="string" required>
+  `"success"` on completion. Any tool failure raises an exception rather than returning an error status.
+</ResponseField>
+
+<ResponseField name="review_iterations" type="number" required>
+  The number of review/edit iterations that were configured (`num_reviews` setting).
+</ResponseField>
+
+<ResponseField name="output_path" type="string" required>
+  Absolute path to the final `post.md` file.
+</ResponseField>
+
+<ResponseField name="message" type="string" required>
+  Human-readable summary, e.g. `"Generated LinkedIn post with 4 review/edit iterations. Final post saved to post.md"`.
+</ResponseField>
+
+<ResponseField name="post" type="string" required>
+  The full text content of the final LinkedIn post.
+</ResponseField>
+
+### Example
+
+```
+# From an MCP harness (Claude Code / Cursor)
+generate_post(working_dir="/home/user/outputs/agent-architecture")
+```
+
+File layout after the call completes (with `delete_iterations=False`):
+
+```
+outputs/agent-architecture/
+├── guideline.md          # input
+├── research.md           # input
+├── post_0.md             # initial draft
+├── post_1.md             # after review/edit iteration 1
+├── post_2.md             # after review/edit iteration 2
+├── post_3.md             # after review/edit iteration 3
+├── post_4.md             # after review/edit iteration 4
+├── post.md               # final (same as post_4.md)
+└── .memory/
+    ├── reviews_1.json
+    ├── reviews_2.json
+    ├── reviews_3.json
+    └── reviews_4.json
+```
+
+<Tip>
+The tool raises `FileNotFoundError` if `guideline.md` or `research.md` is missing. Verify both files exist before calling.
+</Tip>
+
+---
+
+## `edit_post`
+
+Apply a single review+edit pass to an existing `post.md` using human feedback as the highest-priority constraint. Reads `guideline.md` and `research.md` for context, runs the reviewer with the feedback injected, then edits the post if violations are found.
+
+Use this tool after `generate_post` when you want to refine the post based on your own notes rather than running the full loop again.
+
+### Parameters
+
+<ParamField path="working_dir" type="string" required>
+  Path to the working directory. Must contain `post.md` and `guideline.md`. `research.md` is read for context if present but is not required.
+</ParamField>
+
+<ParamField path="human_feedback" type="string" required>
+  Your feedback describing what to change. The reviewer treats this as the highest-priority constraint, above all profile rules.
+</ParamField>
+
+<ParamField path="delete_iterations" type="boolean" default="false">
+  When `false` (default), saves the edited post as a versioned file (`post_N.md`) and writes review results to `.memory/reviews_edit.json`. When `true`, only updates `post.md` in place.
+</ParamField>
+
+### Return value
+
+<ResponseField name="status" type="string" required>
+  Always `"success"`.
+</ResponseField>
+
+<ResponseField name="reviews_count" type="number" required>
+  Number of review items generated from the feedback. `0` means the reviewer found no violations — `post.md` is unchanged.
+</ResponseField>
+
+<ResponseField name="output_path" type="string" required>
+  Absolute path to the updated `post.md`.
+</ResponseField>
+
+<ResponseField name="message" type="string" required>
+  Summary of changes applied, including a list of each review addressed. When no issues are found: `"No issues found based on feedback. Post unchanged."`.
+</ResponseField>
+
+<ResponseField name="post" type="string" required>
+  Full text of the updated post.
+</ResponseField>
+
+### Example
+
+```
+# From an MCP harness
+edit_post(
+  working_dir="/home/user/outputs/agent-architecture",
+  human_feedback="The hook is too long. Cut it to two sentences. Also remove the third bullet point."
+)
+```
+
+<Note>
+If the reviewer finds no violations given the feedback, the tool returns `reviews_count: 0` and leaves `post.md` unchanged. This is not an error.
+</Note>
+
+---
+
+## `generate_image`
+
+Generate a professional LinkedIn image from an existing `post.md`. The tool reads the post content, loads the branding and character profiles, and uses Gemini Flash Image to produce a 1200×1200 pixel abstract image saved as `post_image.png`.
+
+Image generation is two-step internally:
+1. A text model reads the post and writes a visual scene description (abstract, geometric, no text).
+2. Gemini Flash Image renders the scene, guided by the branding profile and any reference images from the dataset.
+
+### Parameters
+
+<ParamField path="working_dir" type="string" required>
+  Path to the working directory. Must contain `post.md`. The image is saved to the same directory.
+</ParamField>
+
+### Return value
+
+<ResponseField name="status" type="string" required>
+  Always `"success"`.
+</ResponseField>
+
+<ResponseField name="image_path" type="string" required>
+  Absolute path to the generated `post_image.png`.
+</ResponseField>
+
+<ResponseField name="message" type="string" required>
+  `"Generated LinkedIn post image saved to post_image.png"`.
+</ResponseField>
+
+### Example
+
+```
+# From an MCP harness
+generate_image(working_dir="/home/user/outputs/agent-architecture")
+```
+
+The image follows strict branding constraints defined in `branding_profile.md`:
+- Black background, white/gray shapes, orange accent only
+- Square 1200×1200 pixels (LinkedIn feed standard)
+- No text, faces, or photorealistic elements
+- Single focal point with a geometric, abstract composition
+
+<Warning>
+`generate_image` requires `post.md` to exist. Run `generate_post` first. If `post.md` is missing, the tool raises `FileNotFoundError`.
+</Warning>
+
+---
+
+## Recommended call sequence
+
+<Steps>
+  <Step title="Prepare input files">
+    Create `guideline.md` describing the post topic, angle, audience, and key points. Obtain `research.md` from the Deep Research Agent or write it manually.
+  </Step>
+  <Step title="Generate the post">
+    Call `generate_post(working_dir=...)`. The evaluate-optimize loop runs automatically for `num_reviews` iterations and saves `post.md`.
+  </Step>
+  <Step title="Generate the image">
+    Call `generate_image(working_dir=...)` to produce `post_image.png` alongside the post.
+  </Step>
+  <Step title="Refine with feedback (optional)">
+    Read the post and provide notes. Call `edit_post(working_dir=..., human_feedback=...)` to apply them. Repeat as needed.
+  </Step>
+</Steps>
+
+## Error handling
+
+All three tools raise Python exceptions (not error status codes) on failure:
+
+| Condition | Exception |
+|-----------|-----------|
+| `guideline.md` missing | `FileNotFoundError` |
+| `research.md` missing (`generate_post`) | `FileNotFoundError` |
+| `post.md` missing (`edit_post`) | `FileNotFoundError` |
+| `post.md` missing (`generate_image`) | `FileNotFoundError` |
+| Gemini API failure | Propagated from `google-genai` SDK |
+
+When a tool fails, the `linkedin_post_workflow` prompt instructs the harness to halt and report the exact error to you before proceeding.

@@ -1,97 +1,73 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "Real-World AI Agents Workshop: Build multi-agent AI"
+description: "Build a Deep Research Agent and LinkedIn Writing Workflow as MCP servers using Gemini and FastMCP in this hands-on two-hour workshop."
 ---
 
-## Setting up
+This workshop teaches you how to design and build production-quality AI agents by implementing two fully functional systems: a **Deep Research Agent** that searches the web and analyzes YouTube videos using Gemini, and a **LinkedIn Writing Workflow** that generates refined posts through an evaluator-optimizer loop. Both are served as [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) servers and connect to harnesses like Claude Code or Cursor.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Install dependencies, configure your API keys, and run the full pipeline in under 15 minutes.
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Architecture" icon="diagram-project" href="/architecture">
+    Understand the end-to-end system: how the two MCP servers connect, what data flows where, and why.
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Deep Research Agent" icon="magnifying-glass" href="/research/overview">
+    Gemini-powered grounded search with Google Search and native YouTube video analysis.
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="LinkedIn Writing Workflow" icon="pen-nib" href="/writing/overview">
+    Generate and refine LinkedIn posts using an evaluator-optimizer loop with LLM-as-judge scoring.
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## What you'll build
 
-Everything you need to create world-class documentation.
+The workshop produces two MCP servers that work together in a single pipeline:
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+```
+topic seed → [deep_research] × N → analyze_youtube_video → compile_research → research.md
+research.md + guideline → generate_post → [review → edit] × N → post.md → generate_image
+```
 
-## Need inspiration?
+<CardGroup cols={2}>
+  <Card title="MCP server setup" icon="server" href="/running/mcp-servers">
+    Connect both servers to Claude Code or Cursor for interactive use.
+  </Card>
+  <Card title="Slash command skills" icon="terminal" href="/running/skills">
+    Run guided workflows with /research, /write-post, and /research-and-write.
+  </Card>
+  <Card title="LLM-as-judge evaluation" icon="chart-bar" href="/evaluation/overview">
+    Measure output quality with Opik and a binary LLM judge metric.
+  </Card>
+  <Card title="Agentic patterns" icon="brain" href="/concepts/tool-use-agents">
+    Learn tool-use agents, evaluator-optimizer loops, and MCP server design.
+  </Card>
+</CardGroup>
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+## Get started
+
+<Steps>
+  <Step title="Install dependencies">
+    Clone the repo and run `uv sync` to install all Python dependencies. Requires Python 3.12+ and uv 0.7+.
+  </Step>
+  <Step title="Configure your API key">
+    Copy `.env.example` to `.env` and add your `GOOGLE_API_KEY` from [Google AI Studio](https://aistudio.google.com/apikey).
+  </Step>
+  <Step title="Verify your setup">
+    Run `make test-end-to-end` to confirm the full research + writing pipeline completes without errors.
+  </Step>
+  <Step title="Connect to your harness">
+    Open the project in Claude Code or Cursor — the `.mcp.json` file auto-starts both MCP servers.
+  </Step>
+</Steps>
+
+## Tech stack
+
+| Component | Tool |
+|-----------|------|
+| LLM API | Google Gemini (`google-genai` SDK) |
+| MCP Framework | FastMCP |
+| Data Validation | Pydantic |
+| Observability | Opik |
+| Image Generation | Gemini Flash Image |
+| Package Manager | uv |

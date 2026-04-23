@@ -1,80 +1,125 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: "Quickstart: install, configure, and run the workshop"
+description: "Install Python dependencies, configure your Google API key, run the end-to-end test suite, and connect both MCP servers to your harness."
+keywords: ["quickstart", "setup", "install", "uv", "API key", "Google Gemini", "MCP", "Claude Code", "Cursor"]
 ---
 
-## Get started in three steps
+Two commands cover most of the setup: `uv sync` installs all dependencies, and `make test-end-to-end` runs the full research and writing pipeline to confirm everything works. The steps below walk you through the complete process from clone to connected harness.
 
-Get your documentation site running locally and make your first customization.
+<Note>
+  This workshop requires **Python 3.12 or later** and **uv 0.7 or later**. If you don't have Python 3.12 installed, uv can install it for you: run `uv python install 3.12`, then re-run `uv sync`.
+</Note>
 
-### Step 1: Set up your local environment
+<Steps>
+  <Step title="Check prerequisites">
+    Make sure you have the following installed before continuing:
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+    | Requirement | Check | Install |
+    |-------------|-------|---------|
+    | Python 3.12+ | `python --version` | `uv python install 3.12` or [python.org](https://www.python.org/downloads/) |
+    | uv 0.7+ | `uv --version` | `curl -LsSf https://astral.sh/uv/install.sh \| sh` |
+    | GNU Make | `make --version` | Pre-installed on macOS/Linux. Windows: `choco install make` |
+    | Google API key | — | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) (required — all LLM calls use Gemini) |
+    | Opik account | — | [comet.com/site/products/opik](https://www.comet.com/site/products/opik/) (optional, for observability and evals) |
 
-### Step 2: Deploy your changes
+    All LLM calls in this workshop go through the Google Gemini API. A `GOOGLE_API_KEY` is required to run anything.
+  </Step>
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+  <Step title="Clone and configure">
+    Clone the repository and create your `.env` file from the template:
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+    ```bash
+    git clone https://github.com/iusztinpaul/designing-real-world-ai-agents-workshop.git
+    cd designing-real-world-ai-agents-workshop
+    cp .env.example .env
+    ```
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+    Open `.env` and fill in your keys:
 
-### Step 3: Go live
+    ```bash .env
+    # Mandatory
+    GOOGLE_API_KEY=your_key_here
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+    # Optional
+    OPIK_API_KEY=...       # For observability and evals
+    OPIK_WORKSPACE=...     # Opik workspace name
+    ```
+
+    <Warning>
+      The Makefile reads `.env` at startup and will fail immediately if the file is missing. Always create `.env` before running any `make` command.
+    </Warning>
+  </Step>
+
+  <Step title="Install dependencies">
+    Install all Python dependencies into an isolated virtual environment:
+
+    ```bash
+    uv sync
+    ```
+
+    uv reads `pyproject.toml` and installs the locked dependency set. The virtual environment is created at `.venv/` in the project root.
+  </Step>
+
+  <Step title="Verify your setup">
+    Run the end-to-end test to confirm that the research and writing pipeline both work:
+
+    ```bash
+    make test-end-to-end
+    ```
+
+    This command runs two steps in sequence:
+
+    1. `make test-research-workflow` — runs the Deep Research Agent on a sample topic and writes output to `test_logic/research.md`
+    2. `make test-writing-workflow` — generates a LinkedIn post from that research and writes output to `test_logic/post.md`
+
+    If both complete without errors, your environment is correctly configured.
+
+    <Tip>
+      You can also run each step individually: `make test-research-workflow` and `make test-writing-workflow`. The writing workflow requires `test_logic/research.md` to exist, so run the research step first.
+    </Tip>
+  </Step>
+
+  <Step title="Connect to your harness">
+    Open the project directory in **Claude Code** or **Cursor**. The `.mcp.json` file at the project root is pre-configured with both MCP servers — they start automatically when you open the project.
+
+    ```json .mcp.json
+    {
+      "mcpServers": {
+        "deep-research": {
+          "command": "uv",
+          "args": ["run", "fastmcp", "run", "src/research/server.py"],
+          "env": { "ENV_FILE_PATH": ".env" }
+        },
+        "linkedin-writer": {
+          "command": "uv",
+          "args": ["run", "fastmcp", "run", "src/writing/server.py"],
+          "env": { "ENV_FILE_PATH": ".env" }
+        }
+      }
+    }
+    ```
+
+    Once connected, invoke the `research_workflow` or `linkedin_post_workflow` MCP prompt to get guided through the full pipeline, or call individual tools directly for fine-grained control.
+
+    <Tip>
+      To start servers manually (for debugging or advanced use), run `make run-research-server` or `make run-writing-server` from the project root.
+    </Tip>
+  </Step>
+</Steps>
 
 ## Next steps
 
-Now that you have your docs running, explore these key features:
-
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card title="Architecture" icon="diagram-project" href="/architecture">
+    Understand the system structure: how the two MCP servers connect and what data flows where.
+  </Card>
+  <Card title="Deep Research Agent" icon="magnifying-glass" href="/research/overview">
+    Learn how the research server uses Gemini grounded search and YouTube video analysis.
+  </Card>
+  <Card title="LinkedIn Writing Workflow" icon="pen-nib" href="/writing/overview">
+    See how the writing server generates and refines posts through an evaluator-optimizer loop.
+  </Card>
+  <Card title="MCP server setup" icon="server" href="/running/mcp-servers">
+    Details on connecting both servers to Claude Code or Cursor for interactive use.
+  </Card>
 </CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>
